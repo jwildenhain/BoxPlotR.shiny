@@ -2,12 +2,71 @@ shinyUI(fluidPage(
   style = "padding: 30px; max-width: 1400px; margin: 0 auto;",
   div(
     class = "header-bar",
-    h1("BoxPlotR", span("a web-tool for generation of box plots", class = "subtitle")),
+    h1("BoxPlotR", span("free online box plot, violin plot and bean plot generator", class = "subtitle")),
     span("v2.1 Modernized", class = "version-badge")
   ),
   tags$head(
     tags$script(src = "https://chemgrid.org/chemgrid-analytics.js?v=20260905-2"),
-    tags$title("BoxPlotR"),
+    tags$title("BoxPlotR — Free Online Box Plot, Violin Plot and Bean Plot Generator"),
+    tags$meta(
+      name = "description",
+      content = paste(
+        "Create publication-ready box plots, violin plots and bean plots online",
+        "from CSV, Excel or pasted data. Add raw points, means and confidence",
+        "intervals, then export editable PDF or SVG figures for free."
+      )
+    ),
+    tags$meta(name = "robots", content = "index, follow, max-image-preview:large"),
+    tags$link(rel = "canonical", href = "https://boxplotr.chemgrid.org/"),
+    tags$meta(property = "og:type", content = "website"),
+    tags$meta(property = "og:site_name", content = "BoxPlotR"),
+    tags$meta(
+      property = "og:title",
+      content = "BoxPlotR — Free Online Scientific Plot Generator"
+    ),
+    tags$meta(
+      property = "og:description",
+      content = paste(
+        "Create publication-ready box, violin and bean plots from your data",
+        "and export editable PDF or SVG figures."
+      )
+    ),
+    tags$meta(property = "og:url", content = "https://boxplotr.chemgrid.org/"),
+    tags$meta(
+      property = "og:image",
+      content = "https://boxplotr.chemgrid.org/mcp-example-points-means.png"
+    ),
+    tags$meta(
+      property = "og:image:alt",
+      content = "Publication-ready BoxPlotR box plots with raw observations and means"
+    ),
+    tags$meta(name = "twitter:card", content = "summary_large_image"),
+    tags$meta(
+      name = "twitter:title",
+      content = "BoxPlotR — Free Online Scientific Plot Generator"
+    ),
+    tags$meta(
+      name = "twitter:description",
+      content = "Create and export publication-ready box, violin and bean plots online."
+    ),
+    tags$meta(
+      name = "twitter:image",
+      content = "https://boxplotr.chemgrid.org/mcp-example-points-means.png"
+    ),
+    tags$script(
+      type = "application/ld+json",
+      HTML(paste0(
+        '{"@context":"https://schema.org","@type":"SoftwareApplication",',
+        '"name":"BoxPlotR","url":"https://boxplotr.chemgrid.org/",',
+        '"description":"Free online tool for creating publication-ready box plots, violin plots and bean plots from CSV, Excel or pasted data.",',
+        '"applicationCategory":"ScientificApplication","operatingSystem":"Web browser",',
+        '"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},',
+        '"image":"https://boxplotr.chemgrid.org/mcp-example-points-means.png",',
+        '"citation":"https://doi.org/10.1038/nmeth.2811",',
+        '"sameAs":["https://github.com/jwildenhain/BoxPlotR.shiny","https://doi.org/10.1038/nmeth.2811"],',
+        '"featureList":["Box plots","Violin plots","Bean plots","Raw data overlays","Editable PDF and SVG exports","CSV and Excel input"]}'
+      ))
+    ),
     tags$style(HTML(
       "
       @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
@@ -163,9 +222,11 @@ shinyUI(fluidPage(
         border-bottom: 2px solid #e2e8f0 !important;
         margin-bottom: 24px !important;
         display: flex;
+        flex-wrap: wrap;
         gap: 6px;
       }
       .nav-tabs > li {
+        float: none !important;
         margin-bottom: -2px !important;
       }
       .nav-tabs > li > a {
@@ -227,6 +288,17 @@ shinyUI(fluidPage(
       .plot-card:hover {
         transform: translateY(-2px);
       }
+
+      #boxPlot {
+        max-width: 100%;
+        overflow: hidden;
+      }
+      #boxPlot img {
+        display: block;
+        height: auto !important;
+        margin: 0 auto;
+        max-width: 100% !important;
+      }
       
       .table-card {
         background: #ffffff !important;
@@ -234,6 +306,8 @@ shinyUI(fluidPage(
         padding: 24px !important;
         box-shadow: 0 10px 30px rgba(15, 23, 42, 0.03) !important;
         border: 1px solid rgba(226, 232, 240, 0.8) !important;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
       }
       
       .table-card table {
@@ -310,8 +384,100 @@ shinyUI(fluidPage(
         height: 8px !important;
         border-radius: 4px !important;
       }
+
+      .seo-intro {
+        background: rgba(255, 255, 255, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 16px;
+        box-shadow: 0 10px 28px rgba(15, 23, 42, 0.04);
+        color: #334155;
+        line-height: 1.65;
+        margin: -10px 0 24px;
+        padding: 18px 24px;
+      }
+      .seo-intro p { margin: 0 0 10px; }
+      .seo-intro nav { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+      .seo-intro a { color: #0369a1; font-weight: 600; }
+
+      @media (max-width: 600px) {
+        .container-fluid {
+          padding: 16px !important;
+        }
+        .header-bar {
+          align-items: flex-start;
+          flex-direction: column;
+          gap: 12px;
+          margin-bottom: 20px;
+          padding: 18px 20px;
+        }
+        .header-bar h1 {
+          display: block;
+          font-size: 24px;
+          line-height: 1.2;
+          width: 100%;
+        }
+        .header-bar .subtitle {
+          display: block;
+          font-size: 13px;
+          line-height: 1.4;
+          margin-top: 6px;
+        }
+        .version-badge {
+          align-self: flex-start;
+        }
+        .seo-intro {
+          line-height: 1.5;
+          margin: -4px 0 18px;
+          padding: 15px 17px;
+        }
+        .seo-intro p {
+          font-size: 13.5px !important;
+        }
+        .seo-intro nav {
+          gap: 4px 14px;
+        }
+        .seo-intro a {
+          padding: 3px 0;
+        }
+        .well {
+          max-width: none;
+          padding: 20px !important;
+        }
+        .span4 {
+          max-width: none;
+        }
+        .nav-tabs {
+          gap: 4px;
+        }
+        .nav-tabs > li > a {
+          border-radius: 10px !important;
+          font-size: 13px !important;
+          padding: 9px 12px !important;
+        }
+        .plot-card,
+        .table-card {
+          border-radius: 16px !important;
+          padding: 16px !important;
+        }
+      }
     "
     ))
+  ),
+  div(
+    class = "seo-intro",
+    p(
+      strong("Create publication-ready statistical figures without coding. "),
+      "Upload CSV or Excel data, or paste a numeric table, then customise box plots, ",
+      "violin plots and bean plots with raw observations, means, confidence intervals, ",
+      "journal styles and editable PDF or SVG export. BoxPlotR is free and open source."
+    ),
+    tags$nav(
+      `aria-label` = "BoxPlotR guides",
+      tags$a(href = "box-plot-generator.html", "Box plot generator guide"),
+      tags$a(href = "violin-plot-generator.html", "Violin plot guide"),
+      tags$a(href = "publication-ready-plots.html", "Publication-ready figures"),
+      tags$a(href = "box-plot-whiskers.html", "Whisker definitions")
+    )
   ),
   sidebarLayout(
     sidebarPanel(
@@ -561,13 +727,11 @@ shinyUI(fluidPage(
         ),
         conditionalPanel(
           condition = "input.myOrientation=='0'",
-          h5("Y-axis range (eg., '0,10'):"),
-          textInput("ylimit", "", value = "")
+          textInput("ylimit", "Y-axis range (e.g., 0,10):", value = "")
         ),
         conditionalPanel(
           condition = "input.myOrientation=='1'",
-          h5("X-axis range (eg., '0,10'):"),
-          textInput("xlimit", "", value = "")
+          textInput("xlimit", "X-axis range (e.g., 0,10):", value = "")
         ),
         checkboxInput(
           "logScale", "Change to log scale (only for data >0)", FALSE
@@ -647,6 +811,13 @@ shinyUI(fluidPage(
         tabPanel(
           "Data visualization",
           div(
+            class = "export-options",
+            h5("PDF and SVG download options"),
+            checkboxInput("transparentBackground", "Transparent background", FALSE),
+            checkboxInput("unfilledShapes", "Unfilled shapes", FALSE),
+            helpText("Remove the background and shape fills for recolouring in Illustrator. Outlines, whiskers and labels stay visible. These options apply to PDF and SVG downloads.")
+          ),
+          div(
             class = "controls-row",
             downloadButton("downloadPlotEPS", "Download eps-file"),
             downloadButton("downloadPlotPDF", "Download pdf-file"),
@@ -677,6 +848,13 @@ shinyUI(fluidPage(
         ),
         tabPanel(
           "News",
+          h5("October 5, 2026"),
+          HTML(paste(
+            "<p><b>Minor bugfix update:</b> Restored transparent figure downloads. PDF and SVG exports now offer transparent backgrounds and unfilled shapes for recolouring in Illustrator, ",
+            "while keeping outlines, whiskers and labels editable. Both options are also available through MCP for PNG, SVG and PDF. ",
+            "Fixed PDF font rendering in the modern plotting engine and corrected MCP usage analytics.</p>",
+            sep = ""
+          )),
           h5("September 13, 2026"),
           HTML(paste(
             "<p><b>Public BoxPlotR MCP launch:</b> AI assistants can now connect directly to <code>https://mcp.chemgrid.org/boxplotr/</code> without an account or API key. ",
@@ -739,9 +917,22 @@ shinyUI(fluidPage(
             "<li><b>Input:</b> CSV or TSV text in <code>values</code>, with one numeric group per column.</li>",
             "<li><b>Formats:</b> Set <code>output_format</code> to <code>png</code>, <code>svg</code> or <code>pdf</code>. PNG is returned as an MCP image; SVG and PDF as embedded file resources.</li>",
             "</ul>",
-            "<h4>Codex setup</h4>",
+            "<p>For Illustrator-ready exports, set <code>transparent_background</code> and <code>unfilled_shapes</code> to <code>true</code>. Transparency overrides style backgrounds and works with PNG, SVG and PDF.</p><h4>Codex setup</h4>",
             "<pre><code>codex mcp add boxplotr --url https://mcp.chemgrid.org/boxplotr/</code></pre>",
-            "<p>Claude Desktop, Antigravity and other clients can use the same endpoint when configured for remote Streamable HTTP MCP. No authorization header is required.</p>",
+            "<h4>Claude Desktop setup</h4>",
+            "<ol><li>Open <b>Customize &rarr; Connectors</b> in Claude Desktop.</li>",
+            "<li>Choose <b>Add custom connector</b> (or <b>Add &rarr; Custom &rarr; Web</b>). Name it <b>BoxPlotR</b> and enter <code>https://mcp.chemgrid.org/boxplotr/</code> as the remote MCP server URL.</li>",
+            "<li>Continue through the setup. Select <b>No sign in</b> for authentication and leave request headers empty, then add the connector.</li>",
+            "<li>In a conversation, open <b>+ &rarr; Connectors</b> and enable BoxPlotR. Allow the <code>generate_boxplot</code> tool when prompted.</li></ol>",
+            "<p>On a managed Team or Enterprise account, an organisation owner may need to add the connector first. No BoxPlotR account or API key is needed. <a href=\"https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp\" target=\"_blank\" rel=\"noopener noreferrer\">Official Claude connector instructions</a>.</p>",
+            "<h4>Antigravity setup</h4>",
+            "<ol><li>In the editor's agent side panel, open <b>&hellip; &rarr; MCP Servers &rarr; Manage MCP Servers &rarr; View raw config</b>.</li>",
+            "<li>Add the <code>boxplotr</code> entry below to your configuration. If <code>mcpServers</code> already exists, merge the entry into it and keep your other servers.</li></ol>",
+            "<pre><code>{\n  \"mcpServers\": {\n    \"boxplotr\": {\n      \"serverUrl\": \"https://mcp.chemgrid.org/boxplotr/\"\n    }\n  }\n}</code></pre>",
+            "<ol start=\"3\"><li>Save the configuration, refresh the server list or restart Antigravity, and enable <code>generate_boxplot</code> if requested.</li></ol>",
+            "<p>Use <code>serverUrl</code> for this remote connection; no headers, API key or OAuth configuration are needed. <a href=\"https://www.antigravity.google/docs/mcp\" target=\"_blank\" rel=\"noopener noreferrer\">Official Antigravity MCP instructions</a>.</p>",
+            "<h4>Try the connection</h4>",
+            "<p>Ask your assistant: <i>Use BoxPlotR to make a box plot from Control values 1, 2, 3, 4 and Treatment values 2, 3, 4, 5. Return a PDF with a transparent background and unfilled shapes for Illustrator.</i> It should call <code>generate_boxplot</code> and return the figure attachment.</p>",
             "<p><a class=\"btn btn-primary\" href=\"mcp-guide.html\" target=\"_blank\">Open the illustrated MCP guide</a></p>",
             "<h4>Example tool arguments</h4>",
             "<pre><code>{\n  \"values\": \"Control,Treatment\\n1.2,2.4\\n1.5,2.9\\n1.8,3.1\",\n  \"plot_type\": \"boxplot\",\n  \"plot_engine\": \"ggplot2\",\n  \"title\": \"Treatment response\",\n  \"show_points\": true,\n  \"add_means\": true,\n  \"output_format\": \"png\"\n}</code></pre>",
@@ -796,7 +987,7 @@ shinyUI(fluidPage(
             sep = ""
           )),
           h5("Q: Which options are available through the public MCP endpoint?"),
-          HTML("<p>A: The public tool accepts <code>values</code>, <code>plot_type</code>, <code>plot_engine</code>, <code>style_guide</code>, <code>orientation</code>, <code>log_scale</code>, <code>title</code>, <code>x_label</code>, <code>y_label</code>, <code>colors</code>, <code>show_points</code>, <code>add_means</code> and <code>output_format</code>. Use six-digit hexadecimal colours such as <code>#2563eb</code>. Notches, variable box widths, mean confidence intervals, subtitles, grid selection and point-style controls are local stdio options, not public tool parameters.</p>"),
+          HTML("<p>A: The public tool accepts <code>values</code>, <code>plot_type</code>, <code>plot_engine</code>, <code>style_guide</code>, <code>orientation</code>, <code>log_scale</code>, <code>whisker_type</code>, <code>title</code>, <code>x_label</code>, <code>y_label</code>, <code>colors</code>, <code>show_points</code>, <code>add_means</code>, <code>transparent_background</code>, <code>unfilled_shapes</code> and <code>output_format</code>. Use six-digit hexadecimal colours such as <code>#2563eb</code>. Notches, variable box widths, mean confidence intervals, subtitles, grid selection and point-style controls are local stdio options, not public tool parameters.</p>"),
           h5("Q: What does the public MCP endpoint return?"),
           HTML("<p>A: Set <code>output_format</code> to <code>png</code>, <code>svg</code> or <code>pdf</code>. The response contains a text summary plus a PNG image or an embedded SVG/PDF resource with a MIME type and base64 <code>blob</code>. Save the returned attachment in your client. The public tool chooses a temporary server path; it does not accept <code>output_path</code>.</p>"),
           h5("Q: How do output formats work with the local stdio server?"),

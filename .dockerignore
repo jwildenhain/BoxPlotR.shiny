@@ -1,9 +1,14 @@
 __pycache__/
 *.py[cod]
 .git/
+.local/
+.aws/
+.codex/
+.agents/
+.venv/
 .Rhistory
 .env
 *.env
-*.sqlite3*
+*.sqlite*
 *.bak*
 *.pre-*

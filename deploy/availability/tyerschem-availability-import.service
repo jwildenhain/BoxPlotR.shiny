@@ -1,0 +1,10 @@
+[Unit]
+Description=Preserve TyersChem HTTP failure history before log rotation removes it
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /var/lib/tyerschem-availability/deployment/availability.py import
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=15min

@@ -1,0 +1,18 @@
+[Unit]
+Description=Isolated BoxPlotR Shiny Server
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=/opt/shiny-server/ext/node/bin/node /opt/boxplotr-shiny-server/lib/main.js /etc/shiny-server/boxplotr.conf
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+Environment=LANG=en_US.UTF-8
+SyslogIdentifier=boxplotr-shiny
+
+[Install]
+WantedBy=multi-user.target

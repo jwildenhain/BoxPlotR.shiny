@@ -1,0 +1,10 @@
+[Unit]
+Description=Record TyersChem application availability and Apache capacity
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /var/lib/tyerschem-availability/deployment/availability.py probe
+UMask=0077
+Nice=10
+TimeoutStartSec=90
