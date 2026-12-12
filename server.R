@@ -2,6 +2,7 @@ options(shiny.maxRequestSize = 200 * 1024^2)
 # Shiny's default is FALSE, which returns raw R error text to the browser.
 # Full traces remain available in the app log under /var/log/shiny-server/.
 options(shiny.sanitize.errors = TRUE)
+source("BoxPlotR_data.R")
 
 # Pre-load example datasets so they don't hit the disk constantly
 sample_data_1_cache <- read.table(
@@ -112,6 +113,7 @@ shinyServer(function(input, output, session) {
 
   # *** Read in data matrix ***
   data_m <- reactive({
+    tryCatch({
     if (input$dataInput == 1) {
       if (input$sampleData == 1) {
         data <- sample_data_1_cache
@@ -130,7 +132,10 @@ shinyServer(function(input, output, session) {
       ext <- tolower(tools::file_ext(in_file$name))
 
       if (ext %in% c("xls", "xlsx")) {
-        data <- as.data.frame(readxl::read_excel(in_file$datapath))
+        data <- tryCatch(as.data.frame(readxl::read_excel(in_file$datapath)),
+          error = function(e) boxplotr_input_error(
+            "Unable to read the Excel file. Use a valid .xls or .xlsx file with sample names in the first row."
+          ))
       } else {
         my_sep <- switch(input$fileSepDF,
           "1" = ",",
@@ -138,7 +143,7 @@ shinyServer(function(input, output, session) {
           "3" = ";",
           "4" = ""
         )
-        data <- read.table(
+        data <- boxplotr_read(
           in_file$datapath,
           sep = my_sep, header = TRUE, fill = TRUE,
           check.names = FALSE
@@ -154,12 +159,15 @@ shinyServer(function(input, output, session) {
         "2" = "\t",
         "3" = ";"
       )
-      data <- read.table(
+      data <- boxplotr_read(
         text = input$myData, sep = my_sep, header = TRUE, fill = TRUE,
         check.names = FALSE
       )
     }
-    return(data)
+    boxplotr_numeric_data(data)
+    }, boxplotr_input_error = function(e) {
+      validate(need(FALSE, conditionMessage(e)))
+    })
   })
 
   # *** The plot dimensions ***
@@ -1070,8 +1078,8 @@ shinyServer(function(input, output, session) {
         horizontal = FALSE, onefile = FALSE, paper = "special",
         width = input$myWidth / 72, height = input$myHeight / 72
       )
+      on.exit(dev.off(), add = TRUE)
       generate_box_plot(data_m())
-      dev.off()
     },
     contentType = "application/postscript"
   )

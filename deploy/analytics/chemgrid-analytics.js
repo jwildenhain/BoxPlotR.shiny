@@ -6,10 +6,11 @@
     "molclass.chemgrid.org": "G-0S0YE5CENT",
     "boxplotr.chemgrid.org": "G-J42YT6MQP8",
     "checkerboardr.chemgrid.org": "G-KFX6ZPPV76",
-    "growthcurve.chemgrid.org": "G-2WLRQJV9NP"
+    "growthcurve.chemgrid.org": "G-2WLRQJV9NP",
+    "regnetlab.chemgrid.org": "G-WFGJEYXEF6"
   };
   var measurementId = measurementIds[window.location.hostname];
-  var trackedHosts = new Set(["chemgrid.org","www.chemgrid.org","molclass.chemgrid.org","boxplotr.chemgrid.org","checkerboardr.chemgrid.org","growthcurve.chemgrid.org"]);
+  var trackedHosts = new Set(["chemgrid.org","www.chemgrid.org","molclass.chemgrid.org","boxplotr.chemgrid.org","checkerboardr.chemgrid.org","growthcurve.chemgrid.org","regnetlab.chemgrid.org"]);
   var knownBot = /(?:SleepBot|meta-webindexer|Baiduspider|bingbot|PetalBot|Applebot|UptimeRobot|Sogou web spider|GoogleOther|Googlebot|crawler|spider|bot\b)/i.test(navigator.userAgent || "");
   if (knownBot) return;
   var legacyPath = /^\/cgm(?:\/|$)/.test(window.location.pathname);
@@ -26,31 +27,37 @@
   window.gtag("js", new Date());
   var centralMeasurementId = measurementIds["chemgrid.org"];
   var eventDestinations = measurementId === centralMeasurementId ? [measurementId] : [measurementId, centralMeasurementId];
-  var tagOptions = {send_page_view:false,cookie_domain:"chemgrid.org",allow_google_signals:false,allow_ad_personalization_signals:false,interface:"web"};
-  window.gtag("config", googleTagId, tagOptions);
-  if (measurementId !== centralMeasurementId) {
-    window.gtag("config", centralMeasurementId, tagOptions);
-  }
 
   var appNames = {
     "boxplotr.chemgrid.org": "boxplotr",
     "checkerboardr.chemgrid.org": "checkerboardr",
     "growthcurve.chemgrid.org": "growthcurve",
+    "regnetlab.chemgrid.org": "regnetlab",
     "molclass.chemgrid.org": "molclass",
     "chemgrid.org": "chemgrid",
     "www.chemgrid.org": "chemgrid"
   };
   var appName = appNames[window.location.hostname] || "unknown";
-  window.gtag("set", {app_name:appName,interface:"web"});
   var appTitles = {
     chemgrid: "ChemGrid CGM",
     molclass: "MolClass V2",
     boxplotr: "BoxPlotR",
     checkerboardr: "CheckerboardR",
-    growthcurve: "GrowthCurve 2.0"
+    growthcurve: "GrowthCurve 2.0",
+    regnetlab: "RegNetLab"
   };
   var appTitle = appTitles[appName] || document.title || "ChemGrid application";
   if (!document.title) document.title = appTitle;
+
+  // A browser can translate the tab title after the initial page view.
+  // Set the Analytics title before configuring either destination so automatic events inherit it too.
+  if (appName === "boxplotr") window.gtag("set", "page_title", appTitle);
+  var tagOptions = {send_page_view:false,cookie_domain:"chemgrid.org",allow_google_signals:false,allow_ad_personalization_signals:false,interface:"web"};
+  window.gtag("config", googleTagId, tagOptions);
+  if (measurementId !== centralMeasurementId) {
+    window.gtag("config", centralMeasurementId, tagOptions);
+  }
+  window.gtag("set", {app_name:appName,interface:"web"});
 
   function safeName(value) {
     return String(value || "unknown").toLowerCase()
@@ -63,30 +70,82 @@
     window.gtag("event", eventName, parameters);
   }
 
+  var homepageVersion = "research_20261201";
+  var trackingVersion = "home_rendered_20261211";
   function analyticsPath() {
     var path = window.location.pathname;
-    if (window.location.hostname !== "chemgrid.org" && window.location.hostname !== "www.chemgrid.org") return path;
+    if (appName !== "chemgrid") return path;
+    // Never classify unknown paths or non-home query routes as the homepage.
+    if (path !== "/" && path !== "/index.html") return "/other";
     var params = new URLSearchParams(window.location.search);
+    var routeView = params.get("view");
+    var allowedViews = ["home","compounds","screens","compare","structure","highlights","genes","atlas","help","contact"];
+    if (["atlas","help","contact"].indexOf(routeView) >= 0) return "/" + routeView;
+    if (routeView === "structure" && params.has("smiles")) return "/structure";
+    if (routeView === "compounds" && params.has("atlas")) return "/compounds";
     if (params.has("compound")) return "/compounds/detail";
     if (params.has("gene")) return "/genes/detail";
-    if (params.get("view") === "screen") return "/screens/workspace";
+    if (routeView === "screen") return "/screens/workspace";
     if (params.has("screen") && params.has("plot")) return "/screens/plot";
     if (params.has("screen")) return "/screens/results";
+    if (routeView === "genes") return "/genes";
     var stateView = window.history.state && window.history.state.view;
-    var allowedViews = ["home","compounds","screens","compare","structure","highlights","genes"];
-    return allowedViews.indexOf(stateView) >= 0 ? "/" + stateView : "/";
+    if (allowedViews.indexOf(stateView) >= 0 && stateView !== "home") return "/" + stateView;
+    // A root request is not evidence that React actually displayed the homepage.
+    return document.querySelector('.introPage #start-research') ? "/home" : null;
   }
 
   var lastPath = "";
+  function sendHomepageEvent(name) {
+    sendAppEvent(name, {view_name:"home",homepage_version:homepageVersion,tracking_version:trackingVersion,
+      page_location:window.location.origin + "/home",page_path:"/home",transport_type:"beacon"});
+  }
   function sendPageView() {
     var path = analyticsPath();
-    if (path === lastPath) return;
+    if (!path || path === lastPath) return;
     lastPath = path;
     var reportPath = appName === "chemgrid" ? path : "/apps/" + appName + path;
+    if (appName === "chemgrid") window.gtag("set", {page_location:window.location.origin+path,page_path:reportPath});
     window.gtag("event", "page_view", {app_name:appName,interface:"web",send_to:eventDestinations,page_title:appTitle,page_location:window.location.origin+path,page_path:reportPath});
     sendAppEvent("app_view", {view_name:safeName(path)});
+    // Paired with the canonical /home page_view, with identical lifecycle/deduplication.
+    if (appName === "chemgrid" && path === "/home") sendHomepageEvent("homepage_view");
   }
   sendPageView();
+  if (appName === "chemgrid") {
+    // Diagnostic only: shell arrivals can exceed rendered views (aborted/failed app loads).
+    sendAppEvent("app_entry", {view_name:safeName(analyticsPath() || "pending"),tracking_version:trackingVersion});
+    if (window.MutationObserver && document.body) {
+      new window.MutationObserver(sendPageView).observe(document.body, {childList:true,subtree:true});
+    }
+    document.addEventListener("click", function (event) {
+      var target = event.target;
+      if (target && !target.closest) target = target.parentElement;
+      var control = target && target.closest && target.closest("button, a[href]");
+      if (!control || !control.closest('.introPage') || analyticsPath() !== "/home") return;
+      var eventName;
+      if (control.closest('#start-research') && control.tagName === "BUTTON") {
+        // Structural slots survive browser translation; never match displayed text.
+        var buttons = document.querySelectorAll('#start-research button');
+        var slot = Array.prototype.indexOf.call(buttons, control);
+        if (buttons.length === 3) eventName = ["homepage_start_compounds","homepage_start_screens","homepage_start_structure"][slot];
+      } else if (control.tagName === "A") {
+        try {
+          var link = new URL(control.getAttribute("href"), window.location.href);
+          if (link.origin === window.location.origin && link.pathname === "/") {
+            if (!link.search && link.hash === "#start-research") eventName = "homepage_choose_start";
+            if (!link.search && link.hash === "#worked-example") eventName = "homepage_example_guide";
+            if (link.searchParams.get("compound") === "SPE01501016" && link.searchParams.get("library") === "Spectrum") eventName = "homepage_example_open";
+            if (link.searchParams.get("view") === "help") eventName = "homepage_help_open";
+          }
+        } catch (ignore) {}
+      }
+      if (eventName) {
+        sendPageView(); // Ensure a click cannot precede its rendered-home denominator.
+        sendHomepageEvent(eventName);
+      }
+    }, true);
+  }
   // Count completed searches by category, never by the submitted query or SMILES.
   if (appName === "chemgrid" && window.fetch) {
     var originalFetch = window.fetch;

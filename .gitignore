@@ -7,3 +7,10 @@
 # Python generated files
 __pycache__/
 *.py[cod]
+
+# Private production availability/analytics evidence
+.local/
+.env
+*.env
+.venv/
+*.sqlite*
