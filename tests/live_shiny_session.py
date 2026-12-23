@@ -5,7 +5,15 @@ import websockets
 async def main(base, validate, handshake_only=False):
     req=urllib.request.Request(base,headers={'User-Agent':'TyersChem-availability-validation/shiny'})
     with urllib.request.urlopen(req,timeout=15) as r: assert r.status==200
-    url=base.replace('https://','wss://').replace('http://','ws://')+'__sockjs__/000/'+secrets.token_hex(5)+'/websocket'
+    token_prefix=''
+    try:
+        treq=urllib.request.Request(urllib.parse.urljoin(base,'__token__'),headers={'User-Agent':'TyersChem-availability-validation/shiny'})
+        with urllib.request.urlopen(treq,timeout=10) as tr:
+            tok=tr.read().decode('utf-8').strip()
+            if tok: token_prefix='t='+tok+'/'
+    except Exception:
+        pass
+    url=base.replace('https://','wss://').replace('http://','ws://')+'__sockjs__/'+token_prefix+'000/'+secrets.token_hex(5)+'/websocket'
     inputs=json.loads((pathlib.Path(__file__).parent/'fixtures/default_inputs.json').read_text())
     inputs.update(pointSize=10,pointTransparency=50)
     for name in ['boxPlot','boxplotStatsTable','filetable','downloadPlotPDF','downloadPlotSVG','downloadPlotEPS']:

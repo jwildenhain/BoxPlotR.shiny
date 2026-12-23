@@ -11,9 +11,31 @@ from datetime import datetime, timezone
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
+ALLOWED_PLOT_TYPES = ("boxplot", "violin", "beanplot", "raincloud")
+ALLOWED_PLOT_ENGINES = ("classic", "ggplot2")
+ALLOWED_STYLE_GUIDES = ("none", "nature", "science", "economist", "ft")
+ALLOWED_ORIENTATIONS = ("vertical", "horizontal")
+ALLOWED_WHISKER_TYPES = ("tukey", "spear", "altman")
+ALLOWED_GRIDS = ("none", "both", "x", "y")
+ALLOWED_POINT_TYPES = ("normal", "jittered", "beeswarm")
+ALLOWED_DATA_FORMATS = ("wide", "long")
+ALLOWED_GROUP_ORDERS = (
+    "original", "median_asc", "median_desc",
+    "mean_asc", "mean_desc", "alpha_asc", "alpha_desc",
+)
+ALLOWED_PALETTES = (
+    "custom", "okabe_ito", "viridis", "paul_tol_bright",
+    "paul_tol_muted", "brewer_set2", "brewer_dark2", "brewer_paired", "grayscale",
+)
+ALLOWED_SIG_TESTS = ("wilcox", "t_test")
+ALLOWED_SIG_ADJUST = ("BH", "holm", "bonferroni", "none")
+ALLOWED_SIG_LABELS = ("stars", "p_value")
+
+
 def log(msg):
     sys.stderr.write(f"LOG: {msg}\n")
     sys.stderr.flush()
+
 
 def file_to_mcp_content(path):
     mime_type, _ = mimetypes.guess_type(path)
@@ -34,6 +56,7 @@ def file_to_mcp_content(path):
             "blob": encoded
         }
     }
+
 
 def record_usage(arguments, success, started, error_type=None):
     try:
@@ -59,19 +82,30 @@ def record_usage(arguments, success, started, error_type=None):
         }
         if error_type:
             event["error_type"] = error_type
-        subprocess.run(["logger", "-t", "boxplotr-mcp-usage", json.dumps(event, separators=(",", ":"))], check=False, timeout=2)
+        subprocess.run(
+            ["logger", "-t", "boxplotr-mcp-usage", json.dumps(event, separators=(",", ":"))],
+            check=False, timeout=2,
+        )
     except Exception as telemetry_error:
         log(f"Usage telemetry failed: {type(telemetry_error).__name__}")
 
-def generate_plot(arguments):
-    # Extract nested sections (supporting the new JSON Schema spec)
+
+def _r_str(value):
+    return json.dumps(str(value), ensure_ascii=True)
+
+
+def generate_plot_with_summary(arguments):
     data_config = arguments.get("data_config", {})
     visualization = arguments.get("visualization", {})
     styling = arguments.get("styling", {})
     overlays = arguments.get("overlays", {})
 
-    # Fallback to old flat structure if present (for backward compatibility)
     data_str = data_config.get("values", arguments.get("data", ""))
+    data_format = data_config.get("data_format", arguments.get("data_format", "wide"))
+    group_col = data_config.get("group_col", arguments.get("group_col", ""))
+    value_col = data_config.get("value_col", arguments.get("value_col", ""))
+    subgroup_col = data_config.get("subgroup_col", arguments.get("subgroup_col", "none"))
+    group_order = data_config.get("group_order", arguments.get("group_order", "original"))
     output_path = arguments.get("output_path", "")
 
     plot_type = visualization.get("plot_type", arguments.get("plot_type", "boxplot"))
@@ -80,17 +114,21 @@ def generate_plot(arguments):
     orientation = visualization.get("orientation", arguments.get("orientation", "vertical"))
     log_scale = visualization.get("log_scale", arguments.get("log_scale", False))
     whisker_type = visualization.get("whisker_type", arguments.get("whisker_type", "tukey"))
+    violin_add_box = visualization.get("violin_add_box", arguments.get("violin_add_box", False))
 
     title = styling.get("title", arguments.get("title", ""))
     subtitle = styling.get("subtitle", arguments.get("subtitle", ""))
     xlab = styling.get("xlab", arguments.get("xlab", ""))
     ylab = styling.get("ylab", arguments.get("ylab", ""))
     colors = styling.get("colors", arguments.get("colors", []))
+    color_palette = styling.get("color_palette", arguments.get("color_palette", "custom"))
     transparent_background = styling.get("transparent_background", arguments.get("transparent_background", False))
     unfilled_shapes = styling.get("unfilled_shapes", arguments.get("unfilled_shapes", False))
-    if not isinstance(transparent_background, bool) or not isinstance(unfilled_shapes, bool):
-        raise ValueError("transparent_background and unfilled_shapes must be booleans")
     add_grid = styling.get("add_grid", arguments.get("add_grid", "none"))
+    rotate_labels = styling.get("rotate_labels", arguments.get("rotate_labels", False))
+    width_in = styling.get("width", arguments.get("width", 8.0))
+    height_in = styling.get("height", arguments.get("height", 6.0))
+    dpi = styling.get("dpi", arguments.get("dpi", 120))
 
     show_points = overlays.get("show_points", arguments.get("show_points", False))
     point_type = overlays.get("point_type", arguments.get("point_type", "jittered"))
@@ -101,510 +139,334 @@ def generate_plot(arguments):
     mean_ci_level = overlays.get("mean_ci_level", arguments.get("mean_ci_level", 95))
     varwidth = overlays.get("varwidth", arguments.get("varwidth", False))
     notch = overlays.get("notch", arguments.get("notch", False))
+    show_n = overlays.get("show_n", arguments.get("show_n", False))
+    paired_lines = overlays.get("paired_lines", arguments.get("paired_lines", False))
+    ref_lines = overlays.get("ref_lines", arguments.get("ref_lines", ""))
+    show_significance = overlays.get("show_significance", arguments.get("show_significance", False))
+    sig_test = overlays.get("sig_test", arguments.get("sig_test", "wilcox"))
+    sig_adjust = overlays.get("sig_adjust", arguments.get("sig_adjust", "BH"))
+    sig_label_type = overlays.get("sig_label_type", arguments.get("sig_label_type", "stars"))
+    sig_only_significant = overlays.get("sig_only_significant", arguments.get("sig_only_significant", True))
+    sig_paired = overlays.get("sig_paired", arguments.get("sig_paired", False))
 
-    # Validation
+    # Strict validation
     if not data_str:
         raise ValueError("Missing 'data' or 'data_config.values' argument")
     if not output_path:
         raise ValueError("Missing 'output_path' argument")
-    if whisker_type not in ("tukey", "spear", "altman"):
-        raise ValueError("Unsupported whisker_type. Use tukey, spear, or altman")
+    if not isinstance(transparent_background, bool) or not isinstance(unfilled_shapes, bool):
+        raise ValueError("transparent_background and unfilled_shapes must be booleans")
+    for bool_name, bool_val in (
+        ("log_scale", log_scale), ("violin_add_box", violin_add_box),
+        ("rotate_labels", rotate_labels), ("show_points", show_points),
+        ("add_means", add_means), ("add_mean_ci", add_mean_ci),
+        ("varwidth", varwidth), ("notch", notch), ("show_n", show_n),
+        ("paired_lines", paired_lines), ("show_significance", show_significance),
+        ("sig_only_significant", sig_only_significant), ("sig_paired", sig_paired),
+    ):
+        if not isinstance(bool_val, bool):
+            raise ValueError(f"{bool_name} must be a boolean")
 
-    # Resolve absolute paths
+    checks = (
+        ("plot_type", plot_type, ALLOWED_PLOT_TYPES),
+        ("plot_engine", plot_engine, ALLOWED_PLOT_ENGINES),
+        ("style_guide", style_guide, ALLOWED_STYLE_GUIDES),
+        ("orientation", orientation, ALLOWED_ORIENTATIONS),
+        ("whisker_type", whisker_type, ALLOWED_WHISKER_TYPES),
+        ("add_grid", add_grid, ALLOWED_GRIDS),
+        ("point_type", point_type, ALLOWED_POINT_TYPES),
+        ("data_format", data_format, ALLOWED_DATA_FORMATS),
+        ("group_order", group_order, ALLOWED_GROUP_ORDERS),
+        ("color_palette", color_palette, ALLOWED_PALETTES),
+        ("sig_test", sig_test, ALLOWED_SIG_TESTS),
+        ("sig_adjust", sig_adjust, ALLOWED_SIG_ADJUST),
+        ("sig_label_type", sig_label_type, ALLOWED_SIG_LABELS),
+    )
+    for name, value, allowed in checks:
+        if value not in allowed:
+            raise ValueError(f"Unsupported {name}. Use one of: {', '.join(allowed)}")
+
+    if not isinstance(colors, list) or not all(isinstance(c, str) for c in colors):
+        raise ValueError("colors must be a list of strings")
+    if not isinstance(point_size, (int, float)) or isinstance(point_size, bool) or point_size <= 0 or point_size > 10:
+        raise ValueError("point_size must be a number between 0 and 10")
+    if not isinstance(point_transparency, (int, float)) or isinstance(point_transparency, bool) or not 0 <= point_transparency <= 100:
+        raise ValueError("point_transparency must be between 0 and 100")
+    if mean_ci_level not in (83, 90, 95):
+        raise ValueError("mean_ci_level must be 83, 90, or 95")
+    if not isinstance(width_in, (int, float)) or isinstance(width_in, bool) or not 2.0 <= width_in <= 20.0:
+        raise ValueError("width must be between 2 and 20 inches")
+    if not isinstance(height_in, (int, float)) or isinstance(height_in, bool) or not 2.0 <= height_in <= 20.0:
+        raise ValueError("height must be between 2 and 20 inches")
+    if not isinstance(dpi, (int, float)) or isinstance(dpi, bool) or not 72 <= dpi <= 600:
+        raise ValueError("dpi must be between 72 and 600")
+
     output_path = os.path.abspath(output_path)
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     output_ext = os.path.splitext(output_path)[1].lower()
-    if output_ext not in (".png", ".svg", ".pdf"):
-        raise ValueError("Unsupported output_path extension. Use .png, .svg, or .pdf")
+    if output_ext not in (".png", ".svg", ".pdf", ".tiff", ".tif"):
+        raise ValueError("Unsupported output_path extension. Use .png, .svg, .pdf, or .tiff")
 
-    # Create R list for colors
-    if colors:
-        colors_r = "c(" + ", ".join(json.dumps(str(c)) for c in colors) + ")"
-    else:
-        colors_r = "NULL"
+    colors_r = "c(" + ", ".join(_r_str(c) for c in colors) + ")" if colors else "NULL"
 
-    # R Template code supporting both Classic R and ggplot2 along with style guides
+    with tempfile.NamedTemporaryFile(suffix=".json", mode="w", delete=False) as sf:
+        summary_path = sf.name
+
     r_code_template = """
 app_dir <- __APP_DIR_R__
+suppressPackageStartupMessages({
+  library(beeswarm)
+  library(vioplot)
+  library(beanplot)
+  library(sm)
+  library(RColorBrewer)
+})
+source(file.path(app_dir, "BoxPlotR_data.R"))
+source(file.path(app_dir, "MyVioplot.R"))
 source(file.path(app_dir, "BoxPlotR_functions.R"))
 source(file.path(app_dir, "boxplot_stats_Function.R"))
-library(beeswarm)
-library(vioplot)
-library(beanplot)
-library(sm)
+source(file.path(app_dir, "BoxPlotR_stats.R"))
+source(file.path(app_dir, "BoxPlotR_plot.R"))
 
-# Load data
+# Load and validate data (wide or tidy long format)
 data_str <- __DATA_STR__
-plot_data <- read.csv(text = data_str, sep = __DATA_SEPARATOR__, header = TRUE, check.names = FALSE)
-plot_data_m <- as.matrix(plot_data)
+raw_df <- read.table(text = data_str, sep = __DATA_SEPARATOR__, header = TRUE, fill = TRUE, check.names = FALSE)
+if (__DATA_FORMAT__ == "long") {
+  cols <- colnames(raw_df)
+  num_flags <- vapply(raw_df, is.numeric, logical(1))
+  g_col <- __GROUP_COL__
+  v_col <- __VALUE_COL__
+  s_col <- __SUBGROUP_COL__
+  if (!nzchar(g_col)) g_col <- if (any(!num_flags)) cols[which(!num_flags)[1]] else cols[1]
+  if (!nzchar(v_col)) {
+    vc <- setdiff(cols[num_flags], g_col)
+    v_col <- if (length(vc) > 0) vc[1] else setdiff(cols, g_col)[1]
+  }
+  plot_data <- boxplotr_long_to_wide(raw_df, g_col, v_col, subgroup_col = s_col)
+} else {
+  plot_data <- boxplotr_numeric_data(raw_df)
+}
+plot_data <- boxplotr_apply_groups(plot_data, order_mode = __GROUP_ORDER__)
 
 # Colors
 my_colours <- __COLORS_R__
-if (is.null(my_colours) || length(my_colours) < ncol(plot_data)) {
-  library(RColorBrewer)
-  my_colours <- brewer.pal(max(3, ncol(plot_data)), "Pastel1")[1:ncol(plot_data)]
+pal_cols <- boxplotr_palette_colors(__COLOR_PALETTE__, ncol(plot_data))
+if (!is.null(pal_cols)) {
+  my_colours <- pal_cols
+} else if (is.null(my_colours) || length(my_colours) == 0) {
+  my_colours <- brewer.pal(max(3, min(ncol(plot_data), 9)), "Pastel1")
+  my_colours <- rep(my_colours, length.out = ncol(plot_data))
+} else {
+  my_colours <- rep(my_colours, length.out = ncol(plot_data))
 }
 
 transparent_background <- __TRANSPARENT_BACKGROUND__
 unfilled_shapes <- __UNFILLED_SHAPES__
-shape_colours <- if (unfilled_shapes) rep(NA_character_, ncol(plot_data)) else my_colours
 my_orientation <- __ORIENTATION__
 my_log_val <- __LOG_SCALE__
 my_range <- switch("__WHISKER_TYPE__", tukey = -1.5, spear = 0, altman = 5)
+whisker_num <- switch("__WHISKER_TYPE__", tukey = 0, spear = 1, altman = 2)
 
+# Compute shared statistics & optional pairwise tests
 if ("__PLOT_ENGINE__" == "ggplot2") {
-  library(ggplot2)
-
-  # Convert plot_data to long format
-  df_long <- data.frame(
-    Value = unlist(plot_data, use.names = FALSE),
-    Group = rep(colnames(plot_data), each = nrow(plot_data))
-  )
-  df_long <- na.omit(df_long)
-  df_long$Group <- factor(df_long$Group, levels = colnames(plot_data))
-
-  # Prepare recycled colors vector
-  plot_colours <- rep(my_colours, length.out = ncol(plot_data))
-
-  if ("__PLOT_TYPE__" == "boxplot") {
-    # Calculate boxplot stats using overridden boxplot()
-    bp_stats <- boxplot(plot_data, range = my_range, plot = FALSE)
-
-    notchlower_val <- bp_stats$conf[1, ]
-    notchupper_val <- bp_stats$conf[2, ]
-    if (my_log_val) {
-      notchlower_val <- log10(pmax(1e-10, notchlower_val))
-      notchupper_val <- log10(pmax(1e-10, notchupper_val))
-    }
-
-    df_stats <- data.frame(
-      Group = factor(bp_stats$names, levels = colnames(plot_data)),
-      ymin = bp_stats$stats[1, ],
-      lower = bp_stats$stats[2, ],
-      middle = bp_stats$stats[3, ],
-      upper = bp_stats$stats[4, ],
-      ymax = bp_stats$stats[5, ],
-      notchlower = notchlower_val,
-      notchupper = notchupper_val,
-      fill = bp_stats$names
-    )
-
-    p <- ggplot(df_stats, aes(x = Group, fill = Group)) +
-      suppressWarnings(geom_boxplot(
-        aes(
-          ymin = ymin, lower = lower, middle = middle, upper = upper, ymax = ymax,
-          notchlower = notchlower, notchupper = notchupper
-        ),
-        stat = "identity",
-        varwidth = __VARWIDTH__,
-        notch = __NOTCH__,
-        width = 0.6
-      ))
-
-    # Identify outliers matching the calculated whiskers
-    df_outliers <- df_long
-    df_outliers$ymin <- df_stats$ymin[match(df_outliers$Group, df_stats$Group)]
-    df_outliers$ymax <- df_stats$ymax[match(df_outliers$Group, df_stats$Group)]
-    df_outliers <- df_outliers[df_outliers$Value < df_outliers$ymin | df_outliers$Value > df_outliers$ymax, ]
-
-    if (!__SHOW_POINTS__ && nrow(df_outliers) > 0) {
-      p <- p + geom_point(
-        data = df_outliers,
-        aes(x = Group, y = Value),
-        color = "black",
-        size = 1.5,
-        shape = 19,
-        inherit.aes = FALSE
-      )
-    }
-  } else if ("__PLOT_TYPE__" == "violin") {
-    p <- ggplot(df_long, aes(x = Group, y = Value, fill = Group)) +
-      geom_violin(color = "black", width = 0.8)
-  } else if ("__PLOT_TYPE__" == "beanplot") {
-    p <- ggplot(df_long, aes(x = Group, y = Value, fill = Group)) +
-      geom_violin(color = "black", width = 0.8, alpha = 0.7) +
-      stat_summary(
-        fun = "median",
-        geom = "crossbar",
-        width = 0.4,
-        color = "black",
-        middle.linewidth = 0.8
-      ) +
-      geom_segment(
-        aes(
-          x = as.numeric(Group) - 0.15,
-          xend = as.numeric(Group) + 0.15,
-          y = Value,
-          yend = Value
-        ),
-        color = "#1e293b",
-        linewidth = 0.4,
-        alpha = 0.4
-      )
-  }
-
-  # Apply colors
-  p <- p + scale_fill_manual(values = if (unfilled_shapes) rep(NA_character_, length(plot_colours)) else plot_colours, na.value = NA)
-
-  # Points overlay
-  if (__SHOW_POINTS__) {
-    pt_trans <- 1 - (__POINT_TRANSPARENCY__ / 100)
-    pt_sz <- __POINT_SIZE__
-    pt_col <- "#334155"
-    points_data <- if ("__PLOT_TYPE__" == "boxplot") df_long else NULL
-    points_aes <- if ("__PLOT_TYPE__" == "boxplot") aes(y = Value) else NULL
-
-    if ("__POINT_TYPE__" == "beeswarm" || "__POINT_TYPE__" == "jittered") {
-      p <- p + geom_jitter(
-        data = points_data,
-        mapping = points_aes,
-        width = if ("__POINT_TYPE__" == "beeswarm") 0.05 else 0.2,
-        height = 0,
-        color = pt_col, size = pt_sz, alpha = pt_trans
-      )
-    } else {
-      p <- p + geom_point(
-        data = points_data,
-        mapping = points_aes,
-        position = position_nudge(x = 0),
-        color = pt_col, size = pt_sz, alpha = pt_trans
-      )
-    }
-  }
-
-  # Add means
-  if (__ADD_MEANS__ && "__PLOT_TYPE__" == "boxplot") {
-    p <- p + stat_summary(
-      data = df_long,
-      aes(x = Group, y = Value),
-      fun = mean,
-      geom = "point",
-      shape = 18,
-      size = 4,
-      color = "red",
-      inherit.aes = FALSE
-    )
-    if (__ADD_MEAN_CI__) {
-      ci_fun <- function(x) {
-        n <- sum(!is.na(x))
-        if (n <= 1) return(c(ymin = NA, ymax = NA))
-        se <- sd(x, na.rm = TRUE) / sqrt(n)
-        ci_level <- __MEAN_CI_LEVEL__ / 100
-        t_val <- qt((1 + ci_level) / 2, df = n - 1)
-        me <- t_val * se
-        m <- mean(x, na.rm = TRUE)
-        c(ymin = m - me, ymax = m + me)
-      }
-      p <- p + stat_summary(
-        data = df_long,
-        aes(x = Group, y = Value),
-        fun.data = ci_fun,
-        geom = "errorbar",
-        width = 0.2,
-        color = "red",
-        linewidth = 0.8,
-        inherit.aes = FALSE
-      )
-    }
-  }
-
-  # Log scale
-  if (my_log_val) {
-    p <- p + scale_y_log10()
-  }
-
-  # Labels
-  p <- p + labs(
-    title = "__TITLE__",
-    subtitle = "__SUBTITLE__",
-    x = "__XLAB__",
-    y = "__YLAB__"
-  )
-
-  # Orientation / flipped coordinates
-  if (my_orientation) {
-    p <- p + coord_flip()
-  }
-
-  # Resolve style guide defaults for ggplot
-  style_font <- "Inter"
-  bg_fill <- "white"
-  panel_bg_fill <- "white"
-  grid_color <- "#e2e8f0"
-  axis_line_color <- "#475569"
-  plot_title_hjust <- 0.5
-
-  if ("__STYLE_GUIDE__" == "nature") {
-    style_font <- "sans"
-  } else if ("__STYLE_GUIDE__" == "science") {
-    style_font <- "serif"
-  } else if ("__STYLE_GUIDE__" == "economist") {
-    style_font <- "sans"
-    bg_fill <- "#e4eef2"
-    panel_bg_fill <- "#e4eef2"
-    grid_color <- "white"
-    axis_line_color <- "#1e293b"
-    plot_title_hjust <- 0
-  } else if ("__STYLE_GUIDE__" == "ft") {
-    style_font <- "serif"
-    bg_fill <- "#fff1e5"
-    panel_bg_fill <- "#fff1e5"
-    grid_color <- "#e2d6ca"
-    axis_line_color <- "#1e293b"
-    plot_title_hjust <- 0
-  }
-
-  # Theme minimal base
-  if (transparent_background) {
-    bg_fill <- "transparent"
-    panel_bg_fill <- "transparent"
-  }
-
-  p <- p + theme_minimal(base_family = style_font) +
-    theme(
-      plot.title = element_text(size = 14, face = "bold", hjust = plot_title_hjust),
-      plot.subtitle = element_text(size = 11, hjust = plot_title_hjust, color = "#475569"),
-      axis.title.x = element_text(size = 12),
-      axis.title.y = element_text(size = 12),
-      axis.text = element_text(size = 10),
-      legend.position = "none",
-      panel.background = element_rect(fill = panel_bg_fill, color = NA),
-      plot.background = element_rect(fill = bg_fill, color = NA),
-      axis.line = element_line(color = axis_line_color, linewidth = 0.6),
-      axis.ticks = element_line(color = axis_line_color, linewidth = 0.6)
-    )
-
-  # Gridlines
-  if ("__ADD_GRID__" == "none") {
-    p <- p + theme(panel.grid.major = element_blank(), panel.grid.minor = element_blank())
-  } else if ("__ADD_GRID__" == "x") {
-    p <- p + theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(), panel.grid.major.x = element_line(color = grid_color))
-  } else if ("__ADD_GRID__" == "y") {
-    p <- p + theme(panel.grid.major.x = element_blank(), panel.grid.minor = element_blank(), panel.grid.major.y = element_line(color = grid_color))
-  } else {
-    p <- p + theme(
-      panel.grid.major = element_line(color = grid_color),
-      panel.grid.minor = element_blank()
-    )
-  }
-
-  # Print / Save plot
-  output_path <- "__OUTPUT_PATH__"
-  output_ext <- tolower(tools::file_ext(output_path))
-  if (output_ext == "png") {
-    png(output_path, width = 800, height = 600, res = 120, bg = if (transparent_background) "transparent" else "white")
-  } else if (output_ext == "svg") {
-    svg(output_path, width = 8, height = 6, bg = if (transparent_background) "transparent" else "white")
-  } else if (output_ext == "pdf") {
-    grDevices::cairo_pdf(output_path, width = 8, height = 6, bg = if (transparent_background) "transparent" else "white")
-  } else {
-    stop("Unsupported output extension. Use png, svg, or pdf.")
-  }
-  print(p)
-  dev.off()
-
+  bp_stats <- boxplot(plot_data, range = my_range, plot = FALSE)
 } else {
-  # Classic Base R drawing code with style guides
-  bg_fill <- "white"
-  style_font <- ""
+  bp_stats <- boxplot(plot_data, range = my_range, plot = FALSE)
+}
 
-  if ("__STYLE_GUIDE__" == "nature") {
-    style_font <- "sans"
-  } else if ("__STYLE_GUIDE__" == "science") {
-    style_font <- "serif"
-  } else if ("__STYLE_GUIDE__" == "economist") {
-    style_font <- "sans"
-    bg_fill <- "#e4eef2"
-  } else if ("__STYLE_GUIDE__" == "ft") {
-    style_font <- "serif"
-    bg_fill <- "#fff1e5"
-  }
+pw_tests <- NULL
+if (__SHOW_SIGNIFICANCE__) {
+  pw_tests <- boxplotr_pairwise_tests(
+    plot_data,
+    method = __SIG_TEST__,
+    p_adjust = __SIG_ADJUST__,
+    paired = __SIG_PAIRED__
+  )
+}
 
-  my_log <- if (my_log_val) (if (my_orientation) "x" else "y") else ""
+plot_type_code <- if (__PLOT_TYPE__ == "boxplot") "0" else "1"
+other_type_code <- switch(__PLOT_TYPE__, violin = "0", beanplot = "1", raincloud = "2", "0")
+grid_code <- switch(__ADD_GRID__, none = 0, both = 1, x = 2, y = 3, 0)
+pt_code <- switch(__POINT_TYPE__, normal = 0, beeswarm = 1, jittered = 2, 2)
 
-  # Ranges
-  r <- range(plot_data, na.rm = TRUE)
-  if (my_log_val) {
-    shared_lim <- c(r[1], r[2] * (10^(diff(log10(r[r > 0])) * 0.15)))
-  } else {
-    padding <- diff(r) * 0.15
-    shared_lim <- c(r[1] - (diff(r) * 0.04), r[2] + padding)
-  }
+cfg <- list(
+  plot_engine = if ("__PLOT_ENGINE__" == "ggplot2") "ggplot" else "classic",
+  plot_type = plot_type_code,
+  other_plot_type = other_type_code,
+  violin_add_box = __VIOLIN_ADD_BOX__,
+  bean_plot_median_mean = 0,
+  whisker_type = whisker_num,
+  my_varwidth = __VARWIDTH__,
+  my_notch = __NOTCH__,
+  show_data_points = __SHOW_POINTS__,
+  datapoint_type = pt_code,
+  add_means = __ADD_MEANS__,
+  add_mean_ci = __ADD_MEAN_CI__,
+  mean_ci = __MEAN_CI_LEVEL__,
+  log_scale = my_log_val,
+  my_orientation = my_orientation,
+  add_grid = grid_code,
+  show_nr_of_points = __SHOW_N__,
+  style_guide = __STYLE_GUIDE__,
+  color_palette = "custom",
+  plot_data_points = FALSE,
+  nr_of_data_points = 5,
+  xaxis_label_angle = __ROTATE_LABELS__,
+  paired_lines = __PAIRED_LINES__,
+  ref_lines_val = __REF_LINES__,
+  show_sig = __SHOW_SIGNIFICANCE__,
+  sig_label_type = __SIG_LABEL_TYPE__,
+  sig_only_significant = __SIG_ONLY_SIG__,
+  cex_title = 14,
+  cex_axislabel = 12,
+  cex_axis = 10,
+  my_title = __TITLE__,
+  my_subtitle = __SUBTITLE__,
+  my_xlab = __XLAB__,
+  my_ylab = __YLAB__,
+  ylimit_val = "",
+  xlimit_val = "",
+  my_colours_val = paste(my_colours, collapse = ","),
+  my_other_colours_val = paste(my_colours, collapse = ","),
+  point_colors_val = "#334155",
+  violin_border = "black",
+  bean_border = "black",
+  point_transparency = __POINT_TRANSPARENCY__,
+  point_size = __POINT_SIZE__ * 10
+)
 
-  output_path <- "__OUTPUT_PATH__"
-  output_ext <- tolower(tools::file_ext(output_path))
-  if (output_ext == "png") {
-    png(output_path, width = 800, height = 600, res = 120, bg = if (transparent_background) "transparent" else "white")
-  } else if (output_ext == "svg") {
-    svg(output_path, width = 8, height = 6, bg = if (transparent_background) "transparent" else "white")
-  } else if (output_ext == "pdf") {
-    grDevices::cairo_pdf(output_path, width = 8, height = 6, bg = if (transparent_background) "transparent" else "white")
-  } else {
-    stop("Unsupported output extension. Use png, svg, or pdf.")
-  }
-  if (transparent_background) bg_fill <- "transparent"
-  par(bg = bg_fill, family = style_font)
-  par(mar = c(5, 5, 4, 2) + 0.1)
+output_path <- __OUTPUT_PATH__
+output_ext <- tolower(tools::file_ext(output_path))
+width_in <- __WIDTH_IN__
+height_in <- __HEIGHT_IN__
+dpi_val <- __DPI__
 
-  # Drawing
-  if ("__PLOT_TYPE__" == "boxplot") {
-    boxplot(
-      plot_data,
-      main = "__TITLE__",
-      sub = "__SUBTITLE__",
-      xlab = "__XLAB__",
-      ylab = "__YLAB__",
-      col = shape_colours,
-      horizontal = my_orientation,
-      varwidth = __VARWIDTH__,
-      notch = __NOTCH__,
-      outline = __OUTLINE__,
-      range = my_range,
-      log = my_log,
-      ylim = if (!my_orientation) shared_lim else NULL,
-      xlim = if (my_orientation) shared_lim else NULL,
-      frame.plot = FALSE
-    )
-  } else if ("__PLOT_TYPE__" == "violin") {
-    vioplot(
-      as.list(plot_data),
-      col = shape_colours,
-      horizontal = my_orientation,
-      border = "black",
-      ylim = shared_lim,
-      names = colnames(plot_data),
-      log = my_log
-    )
-    title(
-      main = "__TITLE__",
-      sub = "__SUBTITLE__",
-      xlab = "__XLAB__",
-      ylab = "__YLAB__"
-    )
-  } else if ("__PLOT_TYPE__" == "beanplot") {
-    beanplot(
-      plot_data,
-      xlim = c(0.5, ncol(plot_data) + 0.5),
-      ylim = shared_lim,
-      col = if (unfilled_shapes) lapply(my_colours, function(colour) c(NA, rep(colour, 3))) else as.list(my_colours),
-      horizontal = my_orientation,
-      border = "black",
-      names = colnames(plot_data),
-      frame.plot = FALSE,
-      log = my_log
-    )
-    title(
-      main = "__TITLE__",
-      sub = "__SUBTITLE__",
-      xlab = "__XLAB__",
-      ylab = "__YLAB__"
-    )
-  }
+if (output_ext == "png") {
+  grDevices::png(
+    output_path,
+    width = width_in, height = height_in, units = "in", res = dpi_val,
+    bg = if (transparent_background) "transparent" else "white"
+  )
+} else if (output_ext == "svg") {
+  grDevices::svg(
+    output_path,
+    width = width_in, height = height_in,
+    bg = if (transparent_background) "transparent" else "white"
+  )
+} else if (output_ext == "pdf") {
+  grDevices::cairo_pdf(
+    output_path,
+    width = width_in, height = height_in,
+    bg = if (transparent_background) "transparent" else "white"
+  )
+} else if (output_ext %in% c("tiff", "tif")) {
+  grDevices::tiff(
+    output_path,
+    width = width_in, height = height_in, units = "in", res = dpi_val,
+    compression = "lzw", bg = "white"
+  )
+} else {
+  stop("Unsupported output extension. Use png, svg, pdf, or tiff.")
+}
+on.exit(dev.off(), add = TRUE)
+boxplotr_render_plot(
+  plot_data = plot_data,
+  cfg = cfg,
+  bp_stats = bp_stats,
+  pw_tests = pw_tests,
+  transparent_background = transparent_background,
+  unfilled_shapes = unfilled_shapes
+)
 
-  # Add grid
-  if ("__ADD_GRID__" == "both") {
-    grid()
-  } else if ("__ADD_GRID__" == "x") {
-    grid(nx = NULL, ny = NA)
-  } else if ("__ADD_GRID__" == "y") {
-    grid(nx = NA, ny = NULL)
-  }
+legend_text <- boxplotr_figure_legend(
+  stats = bp_stats,
+  plot_type = plot_type_code,
+  other_plot_type = other_type_code,
+  whisker_type = whisker_num,
+  add_means = __ADD_MEANS__,
+  add_mean_ci = __ADD_MEAN_CI__,
+  mean_ci_val = __MEAN_CI_LEVEL__,
+  my_varwidth = __VARWIDTH__,
+  my_notch = __NOTCH__,
+  show_data_points = __SHOW_POINTS__,
+  datapoint_type = pt_code,
+  violin_add_box = __VIOLIN_ADD_BOX__,
+  log_scale = my_log_val,
+  paired_lines = __PAIRED_LINES__,
+  ref_lines = boxplotr_parse_ref_lines(__REF_LINES__),
+  pw_tests = pw_tests,
+  show_sig = __SHOW_SIGNIFICANCE__
+)
 
-  # Add data points
-  if (__SHOW_POINTS__) {
-    point_style <- if ("__POINT_TYPE__" == "jittered") 2 else if ("__POINT_TYPE__" == "beeswarm") 1 else 0
-    if (point_style == 1) {
-      beeswarm(
-        plot_data,
-        add = TRUE,
-        col = "#334155",
-        horizontal = my_orientation,
-        cex = __POINT_SIZE__,
-        pch = 16
-      )
-    } else {
-      jittered_points(
-        plot_data_m,
-        my_horizontal = my_orientation,
-        point_type = point_style,
-        point_colors = rep("#334155", ncol(plot_data)),
-        point_transparency = __POINT_TRANSPARENCY__,
-        point_size = __POINT_SIZE__
-      )
-    }
-  }
-
-  # Add means
-  if (__ADD_MEANS__ && "__PLOT_TYPE__" == "boxplot") {
-    boxplot_means <- colMeans(plot_data, na.rm = TRUE)
-    if (my_orientation) {
-      points(boxplot_means, seq_along(boxplot_means), pch = 18, col = "red", cex = 1.5)
-    } else {
-      points(seq_along(boxplot_means), boxplot_means, pch = 18, col = "red", cex = 1.5)
-    }
-
-    if (__ADD_MEAN_CI__) {
-      for (i in seq_along(plot_data)) {
-        my_sample <- na.omit(plot_data[[i]])
-        n <- length(my_sample)
-        if (n > 1) {
-          standard_error <- sd(my_sample) / sqrt(n)
-          ci_level <- __MEAN_CI_LEVEL__ / 100
-          t_value <- qt((1 + ci_level) / 2, df = n - 1)
-          margin_error <- t_value * standard_error
-          lower_ci <- boxplot_means[i] - margin_error
-          upper_ci <- boxplot_means[i] + margin_error
-
-          if (my_orientation) {
-            lines(c(lower_ci, upper_ci), c(i, i), col = "red", lwd = 2)
-            lines(c(lower_ci, lower_ci), c(i - 0.1, i + 0.1), col = "red", lwd = 2)
-            lines(c(upper_ci, upper_ci), c(i - 0.1, i + 0.1), col = "red", lwd = 2)
-          } else {
-            lines(c(i, i), c(lower_ci, upper_ci), col = "red", lwd = 2)
-            lines(c(i - 0.1, i + 0.1), c(lower_ci, lower_ci), col = "red", lwd = 2)
-            lines(c(i - 0.1, i + 0.1), c(upper_ci, upper_ci), col = "red", lwd = 2)
-          }
-        }
-      }
-    }
-  }
-
-  dev.off()
+summary_payload <- list(
+  groups = boxplotr_summary_list(plot_data, bp_stats, ci_level = __MEAN_CI_LEVEL__),
+  figure_legend = legend_text
+)
+if (!is.null(pw_tests)) {
+  summary_payload$omnibus <- pw_tests$omnibus
+  summary_payload$pairwise <- pw_tests$pairwise[, c("Group1", "Group2", "Test", "Statistic", "p_raw", "p_adj", "Significance"), drop = FALSE]
+}
+if (requireNamespace("jsonlite", quietly = TRUE)) {
+  writeLines(jsonlite::toJSON(summary_payload, auto_unbox = TRUE, na = "null"), __SUMMARY_PATH__, useBytes = TRUE)
 }
 """
 
-    r_code = r_code_template
-    r_code = r_code.replace("__APP_DIR_R__", json.dumps(APP_DIR))
-    separator = "\t" if "\t" in data_str.splitlines()[0] else ","
-    r_code = r_code.replace("__DATA_SEPARATOR__", json.dumps(separator))
-    r_code = r_code.replace("__DATA_STR__", json.dumps(data_str))
-    r_code = r_code.replace("__COLORS_R__", colors_r)
-    r_code = r_code.replace("__TRANSPARENT_BACKGROUND__", "TRUE" if transparent_background else "FALSE")
-    r_code = r_code.replace("__UNFILLED_SHAPES__", "TRUE" if unfilled_shapes else "FALSE")
-    r_code = r_code.replace("__ORIENTATION__", "TRUE" if orientation == "horizontal" else "FALSE")
-    r_code = r_code.replace("__LOG_SCALE__", "TRUE" if log_scale else "FALSE")
-    r_code = r_code.replace("__WHISKER_TYPE__", whisker_type)
-    r_string_content = lambda value: json.dumps(str(value), ensure_ascii=True)[1:-1]
-    r_code = r_code.replace("__OUTPUT_PATH__", r_string_content(output_path))
-    r_code = r_code.replace("__PLOT_TYPE__", r_string_content(plot_type))
-    r_code = r_code.replace("__TITLE__", r_string_content(title))
-    r_code = r_code.replace("__SUBTITLE__", r_string_content(subtitle))
-    r_code = r_code.replace("__XLAB__", r_string_content(xlab))
-    r_code = r_code.replace("__YLAB__", r_string_content(ylab))
-    r_code = r_code.replace("__VARWIDTH__", "TRUE" if varwidth else "FALSE")
-    r_code = r_code.replace("__NOTCH__", "TRUE" if notch else "FALSE")
-    r_code = r_code.replace("__OUTLINE__", "FALSE" if show_points else "TRUE")
-    r_code = r_code.replace("__ADD_GRID__", r_string_content(add_grid))
-    r_code = r_code.replace("__SHOW_POINTS__", "TRUE" if show_points else "FALSE")
-    r_code = r_code.replace("__POINT_TYPE__", r_string_content(point_type))
-    r_code = r_code.replace("__POINT_SIZE__", str(point_size))
-    r_code = r_code.replace("__POINT_TRANSPARENCY__", str(point_transparency))
-    r_code = r_code.replace("__ADD_MEANS__", "TRUE" if add_means else "FALSE")
-    r_code = r_code.replace("__ADD_MEAN_CI__", "TRUE" if add_mean_ci else "FALSE")
-    r_code = r_code.replace("__MEAN_CI_LEVEL__", str(mean_ci_level))
+    first_line = next((ln for ln in data_str.splitlines() if ln.strip()), "")
+    separator = "\t" if "\t" in first_line else (";" if ";" in first_line and "," not in first_line else ",")
 
-    r_code = r_code.replace("__PLOT_ENGINE__", r_string_content(plot_engine))
-    r_code = r_code.replace("__STYLE_GUIDE__", r_string_content(style_guide))
+    r_code = r_code_template
+    replacements = {
+        "__APP_DIR_R__": _r_str(APP_DIR),
+        "__DATA_SEPARATOR__": _r_str(separator),
+        "__DATA_STR__": _r_str(data_str),
+        "__DATA_FORMAT__": _r_str(data_format),
+        "__GROUP_COL__": _r_str(group_col),
+        "__VALUE_COL__": _r_str(value_col),
+        "__SUBGROUP_COL__": _r_str(subgroup_col),
+        "__GROUP_ORDER__": _r_str(group_order),
+        "__COLORS_R__": colors_r,
+        "__COLOR_PALETTE__": _r_str(color_palette),
+        "__TRANSPARENT_BACKGROUND__": "TRUE" if transparent_background else "FALSE",
+        "__UNFILLED_SHAPES__": "TRUE" if unfilled_shapes else "FALSE",
+        "__ORIENTATION__": "TRUE" if orientation == "horizontal" else "FALSE",
+        "__LOG_SCALE__": "TRUE" if log_scale else "FALSE",
+        "__WHISKER_TYPE__": whisker_type,
+        "__PLOT_ENGINE__": plot_engine,
+        "__PLOT_TYPE__": _r_str(plot_type),
+        "__VIOLIN_ADD_BOX__": "TRUE" if violin_add_box else "FALSE",
+        "__STYLE_GUIDE__": _r_str(style_guide),
+        "__ADD_GRID__": _r_str(add_grid),
+        "__ROTATE_LABELS__": "TRUE" if rotate_labels else "FALSE",
+        "__TITLE__": _r_str(title),
+        "__SUBTITLE__": _r_str(subtitle),
+        "__XLAB__": _r_str(xlab),
+        "__YLAB__": _r_str(ylab),
+        "__VARWIDTH__": "TRUE" if varwidth else "FALSE",
+        "__NOTCH__": "TRUE" if notch else "FALSE",
+        "__SHOW_POINTS__": "TRUE" if show_points else "FALSE",
+        "__POINT_TYPE__": _r_str(point_type),
+        "__POINT_SIZE__": str(point_size),
+        "__POINT_TRANSPARENCY__": str(point_transparency),
+        "__ADD_MEANS__": "TRUE" if add_means else "FALSE",
+        "__ADD_MEAN_CI__": "TRUE" if add_mean_ci else "FALSE",
+        "__MEAN_CI_LEVEL__": str(mean_ci_level),
+        "__SHOW_N__": "TRUE" if show_n else "FALSE",
+        "__PAIRED_LINES__": "TRUE" if paired_lines else "FALSE",
+        "__REF_LINES__": _r_str(ref_lines),
+        "__SHOW_SIGNIFICANCE__": "TRUE" if show_significance else "FALSE",
+        "__SIG_TEST__": _r_str(sig_test),
+        "__SIG_ADJUST__": _r_str(sig_adjust),
+        "__SIG_LABEL_TYPE__": _r_str(sig_label_type),
+        "__SIG_ONLY_SIG__": "TRUE" if sig_only_significant else "FALSE",
+        "__SIG_PAIRED__": "TRUE" if sig_paired else "FALSE",
+        "__OUTPUT_PATH__": _r_str(output_path),
+        "__SUMMARY_PATH__": _r_str(summary_path),
+        "__WIDTH_IN__": str(float(width_in)),
+        "__HEIGHT_IN__": str(float(height_in)),
+        "__DPI__": str(int(round(dpi))),
+    }
+    for token, val in replacements.items():
+        r_code = r_code.replace(token, val)
 
     with tempfile.NamedTemporaryFile(suffix=".R", mode="w", delete=False) as f:
         f.write(r_code)
@@ -622,14 +484,29 @@ if ("__PLOT_ENGINE__" == "ggplot2") {
         if result.returncode != 0:
             log(f"Rscript failed: {result.stderr}")
             raise RuntimeError(f"R plotting failed: {result.stderr}")
+        summary = None
+        if os.path.exists(summary_path) and os.path.getsize(summary_path) > 0:
+            try:
+                with open(summary_path, "r", encoding="utf-8") as sf:
+                    summary = json.load(sf)
+            except Exception:
+                summary = None
         log(f"Plot successfully generated and saved to {output_path}")
-        return output_path
+        return output_path, summary
     finally:
         if os.path.exists(temp_script_path):
             os.remove(temp_script_path)
+        if os.path.exists(summary_path):
+            os.remove(summary_path)
+
+
+def generate_plot(arguments):
+    output_path, _ = generate_plot_with_summary(arguments)
+    return output_path
+
 
 def main():
-    log("BoxPlotR MCP Server starting...")
+    log("BoxPlotR MCP Server v2.2 starting...")
     while True:
         try:
             line = sys.stdin.readline()
@@ -651,7 +528,7 @@ def main():
                         },
                         "serverInfo": {
                             "name": "boxplotr-mcp-server",
-                            "version": "1.0.0"
+                            "version": "2.2.0"
                         }
                     }
                 }
@@ -669,17 +546,32 @@ def main():
                         "tools": [
                             {
                                 "name": "generate_boxplot",
-                                "description": "Generates a highly-customizable box plot, violin plot, or bean plot using the BoxPlotR backend and saves it as an image.",
+                                "description": "Generates a publication-quality box plot, violin plot, bean plot, or raincloud plot using the BoxPlotR v2.2 backend, returning the figure and structured summary statistics.",
                                 "inputSchema": {
                                     "type": "object",
                                     "properties": {
                                         "data_config": {
                                             "type": "object",
-                                            "description": "Input data configurations",
+                                            "description": "Input data configuration",
                                             "properties": {
                                                 "values": {
                                                     "type": "string",
-                                                    "description": "The input data as CSV or TSV string where columns represent different samples/conditions"
+                                                    "description": "CSV or TSV data string (wide format: one numeric sample per column; or tidy long format when data_format='long')"
+                                                },
+                                                "data_format": {
+                                                    "type": "string",
+                                                    "enum": list(ALLOWED_DATA_FORMATS),
+                                                    "default": "wide",
+                                                    "description": "Table layout: 'wide' (default) or 'long' (tidy Group + Value columns)"
+                                                },
+                                                "group_col": {"type": "string", "description": "Grouping column name when data_format='long'"},
+                                                "value_col": {"type": "string", "description": "Numeric value column name when data_format='long'"},
+                                                "subgroup_col": {"type": "string", "description": "Optional subgroup column name when data_format='long'"},
+                                                "group_order": {
+                                                    "type": "string",
+                                                    "enum": list(ALLOWED_GROUP_ORDERS),
+                                                    "default": "original",
+                                                    "description": "Sort order for groups on the axis"
                                                 }
                                             },
                                             "required": ["values"]
@@ -690,84 +582,100 @@ def main():
                                             "properties": {
                                                 "plot_type": {
                                                     "type": "string",
-                                                    "enum": ["boxplot", "violin", "beanplot"],
-                                                    "description": "The type of plot to generate"
+                                                    "enum": list(ALLOWED_PLOT_TYPES),
+                                                    "description": "The type of plot to generate: boxplot, violin, beanplot, or raincloud"
                                                 },
                                                 "plot_engine": {
                                                     "type": "string",
-                                                    "enum": ["classic", "ggplot2"],
-                                                    "description": "Plotting engine: 'classic' for Base R or 'ggplot2' for modern rendering (default: classic)"
+                                                    "enum": list(ALLOWED_PLOT_ENGINES),
+                                                    "description": "Plotting engine: 'classic' or 'ggplot2' (default: classic)"
                                                 },
                                                 "style_guide": {
                                                     "type": "string",
-                                                    "enum": ["none", "nature", "science", "economist", "ft"],
-                                                    "description": "Visual preset style guide: 'none', 'nature', 'science', 'economist', or 'ft' (default: none)"
+                                                    "enum": list(ALLOWED_STYLE_GUIDES),
+                                                    "description": "Visual preset style guide (default: none)"
                                                 },
                                                 "orientation": {
                                                     "type": "string",
-                                                    "enum": ["vertical", "horizontal"],
+                                                    "enum": list(ALLOWED_ORIENTATIONS),
                                                     "description": "Orientation of the plot (default: vertical)"
                                                 },
                                                 "whisker_type": {
                                                     "type": "string",
-                                                    "enum": ["tukey", "spear", "altman"],
-                                                    "description": "Boxplot whiskers: Tukey 1.5xIQR, Spear min/max, or Altman 5th/95th percentiles"
+                                                    "enum": list(ALLOWED_WHISKER_TYPES),
+                                                    "description": "Boxplot whiskers: tukey (1.5xIQR), spear (min/max), or altman (5th/95th)"
                                                 },
                                                 "log_scale": {
                                                     "type": "boolean",
                                                     "description": "Whether to use a logarithmic scale (log10) for the numeric axis"
+                                                },
+                                                "violin_add_box": {
+                                                    "type": "boolean",
+                                                    "default": False,
+                                                    "description": "For violin plots, nest a slim box plot inside each violin"
                                                 }
                                             },
                                             "required": ["plot_type"]
                                         },
                                         "styling": {
                                             "type": "object",
-                                            "description": "Custom aesthetic and text properties",
+                                            "description": "Custom aesthetic, colorblind palette, size and export properties",
                                             "properties": {
-                                                "transparent_background": {"type": "boolean", "default": False, "description": "Remove page and panel backgrounds, overriding the style guide; supported by PNG, SVG and PDF"},
-                                                "unfilled_shapes": {"type": "boolean", "default": False, "description": "Remove box, violin and bean area fills while preserving editable outlines and statistical lines"},
-                                                "title": { "type": "string", "description": "Main title of the plot" },
-                                                "subtitle": { "type": "string", "description": "Subtitle of the plot" },
-                                                "xlab": { "type": "string", "description": "X-axis label" },
-                                                "ylab": { "type": "string", "description": "Y-axis label" },
+                                                "transparent_background": {"type": "boolean", "default": False, "description": "Remove page and panel backgrounds; supported by PNG, SVG and PDF"},
+                                                "unfilled_shapes": {"type": "boolean", "default": False, "description": "Remove shape area fills while keeping outlines and statistical marks"},
+                                                "title": {"type": "string", "description": "Main title of the plot"},
+                                                "subtitle": {"type": "string", "description": "Subtitle of the plot"},
+                                                "xlab": {"type": "string", "description": "X-axis label"},
+                                                "ylab": {"type": "string", "description": "Y-axis label"},
                                                 "colors": {
                                                     "type": "array",
-                                                    "items": { "type": "string" },
+                                                    "items": {"type": "string"},
                                                     "description": "Array of HEX colors for each sample/condition"
+                                                },
+                                                "color_palette": {
+                                                    "type": "string",
+                                                    "enum": list(ALLOWED_PALETTES),
+                                                    "default": "custom",
+                                                    "description": "Built-in colorblind-safe palette (okabe_ito, viridis, paul_tol_bright, paul_tol_muted, brewer_set2, brewer_dark2, brewer_paired, grayscale)"
                                                 },
                                                 "add_grid": {
                                                     "type": "string",
-                                                    "enum": ["none", "both", "x", "y"],
-                                                    "description": "Background grid: 'none', 'both', 'x', or 'y' (default: none)"
-                                                }
+                                                    "enum": list(ALLOWED_GRIDS),
+                                                    "description": "Background grid: none, both, x, or y"
+                                                },
+                                                "rotate_labels": {"type": "boolean", "default": False, "description": "Rotate group labels 45 degrees"},
+                                                "width": {"type": "number", "default": 8.0, "description": "Output width in inches (2-20)"},
+                                                "height": {"type": "number", "default": 6.0, "description": "Output height in inches (2-20)"},
+                                                "dpi": {"type": "integer", "default": 120, "description": "Raster DPI for PNG/TIFF outputs (72-600)"}
                                             }
                                         },
                                         "overlays": {
                                             "type": "object",
-                                            "description": "Raw data point and statistical overlay properties",
+                                            "description": "Raw data point, paired lines, reference lines, and statistical significance overlays",
                                             "properties": {
-                                                "show_points": { "type": "boolean", "description": "Whether to display individual data points on top of the plot" },
-                                                "point_type": {
-                                                    "type": "string",
-                                                    "enum": ["normal", "jittered", "beeswarm"],
-                                                    "description": "The arrangement style for data points (default: jittered)"
-                                                },
-                                                "point_size": { "type": "number", "description": "Size factor of the plotted data points (e.g. 1.0)" },
-                                                "point_transparency": { "type": "number", "description": "Transparency level of the plotted points from 0 to 100 (default: 50)" },
-                                                "add_means": { "type": "boolean", "description": "For boxplots, whether to plot the mean of each sample as a red diamond" },
-                                                "add_mean_ci": { "type": "boolean", "description": "For boxplots, whether to add confidence intervals for the sample means" },
-                                                "mean_ci_level": {
-                                                    "type": "integer",
-                                                    "enum": [83, 90, 95],
-                                                    "description": "The confidence level percentage for the means CI (default: 95)"
-                                                },
-                                                "varwidth": { "type": "boolean", "description": "For boxplots, whether box widths should be proportional to square-roots of observations counts" },
-                                                "notch": { "type": "boolean", "description": "For boxplots, whether to add notches showing 95% CI of medians" }
+                                                "show_points": {"type": "boolean", "description": "Overlay individual data points"},
+                                                "point_type": {"type": "string", "enum": list(ALLOWED_POINT_TYPES), "description": "Arrangement for points (default: jittered)"},
+                                                "point_size": {"type": "number", "description": "Size factor for plotted points"},
+                                                "point_transparency": {"type": "number", "description": "Transparency 0 (opaque) to 100 (invisible), default 50"},
+                                                "add_means": {"type": "boolean", "description": "Plot sample means as red diamonds"},
+                                                "add_mean_ci": {"type": "boolean", "description": "Add confidence interval error bars for means"},
+                                                "mean_ci_level": {"type": "integer", "enum": [83, 90, 95], "description": "Mean CI percentage (default: 95)"},
+                                                "varwidth": {"type": "boolean", "description": "Scale box widths proportionally to sqrt(n)"},
+                                                "notch": {"type": "boolean", "description": "Add median confidence notches"},
+                                                "show_n": {"type": "boolean", "default": False, "description": "Annotate each group with sample count n="},
+                                                "paired_lines": {"type": "boolean", "default": False, "description": "Connect paired observations across groups by row index"},
+                                                "ref_lines": {"type": "string", "description": "Comma-separated reference lines, e.g. '0:Baseline, 50:Cutoff'"},
+                                                "show_significance": {"type": "boolean", "default": False, "description": "Run pairwise significance tests and draw p-value brackets"},
+                                                "sig_test": {"type": "string", "enum": list(ALLOWED_SIG_TESTS), "default": "wilcox", "description": "Pairwise test: 'wilcox' (Mann-Whitney/Kruskal-Wallis) or 't_test' (Welch t/ANOVA)"},
+                                                "sig_adjust": {"type": "string", "enum": list(ALLOWED_SIG_ADJUST), "default": "BH", "description": "Multiple testing correction: BH, holm, bonferroni, or none"},
+                                                "sig_label_type": {"type": "string", "enum": list(ALLOWED_SIG_LABELS), "default": "stars", "description": "Bracket label style: stars or p_value"},
+                                                "sig_only_significant": {"type": "boolean", "default": True, "description": "Only draw brackets with adjusted p < 0.05"},
+                                                "sig_paired": {"type": "boolean", "default": False, "description": "Use paired statistical tests across matched rows"}
                                             }
                                         },
                                         "output_path": {
                                             "type": "string",
-                                            "description": "Absolute path where the resulting PNG plot image should be saved"
+                                            "description": "Absolute path ending in .png, .svg, .pdf, or .tiff where the plot is saved"
                                         }
                                     },
                                     "required": ["data_config", "visualization", "output_path"]
@@ -776,7 +684,7 @@ def main():
                                     {
                                         "arguments": {
                                             "data_config": {
-                                                "values": "Group,Value\nSampleA,12.5\nSampleA,14.2\nSampleA,15.8\nSampleB,8.9\nSampleB,10.1\nSampleB,11.5"
+                                                "values": "SampleA,SampleB\n12.5,8.9\n14.2,10.1\n15.8,11.5\n13.1,9.4"
                                             },
                                             "visualization": {
                                                 "plot_type": "boxplot",
@@ -798,11 +706,11 @@ def main():
                                                 "point_size": 1.2,
                                                 "point_transparency": 30,
                                                 "add_means": True,
-                                                "notch": True
+                                                "notch": True,
+                                                "show_significance": True
                                             },
-                                            "output_path": "/home/jw/Source/BoxPlotR.shiny/assets/example_plot.png"
-                                        },
-                                        "description": "Generates a publication-quality ggplot2 boxplot with notches, sample means, and jittered data points using the Economist style guide."
+                                            "output_path": "/absolute/path/to/output_plot.png"
+                                        }
                                     }
                                 ]
                             }
@@ -812,9 +720,6 @@ def main():
                 sys.stdout.write(json.dumps(response) + "\n")
                 sys.stdout.flush()
 
-            elif method == "notifications/initialized":
-                pass
-
             elif method == "tools/call":
                 params = message.get("params", {})
                 tool_name = params.get("name")
@@ -823,20 +728,19 @@ def main():
                 if tool_name == "generate_boxplot":
                     started = time.monotonic()
                     try:
-                        out_path = generate_plot(arguments)
+                        saved_path, summary = generate_plot_with_summary(arguments)
                         record_usage(arguments, True, started)
+                        summary_text = f"Successfully generated plot and saved to {saved_path}"
+                        if summary:
+                            summary_text += "\n\nSummary statistics (JSON):\n" + json.dumps(summary, indent=2)
                         response = {
                             "jsonrpc": "2.0",
                             "id": msg_id,
                             "result": {
                                 "content": [
-                                    {
-                                        "type": "text",
-                                        "text": f"Success! BoxPlotR generated the plot successfully and saved it to: {out_path}"
-                                    },
-                                    file_to_mcp_content(out_path)
-                                ],
-                                "isError": False
+                                    {"type": "text", "text": summary_text},
+                                    file_to_mcp_content(saved_path),
+                                ]
                             }
                         }
                     except Exception as e:
@@ -846,30 +750,27 @@ def main():
                             "id": msg_id,
                             "result": {
                                 "content": [
-                                    {
-                                        "type": "text",
-                                        "text": f"Error generating plot: {str(e)}"
-                                    }
+                                    {"type": "text", "text": f"Error generating plot: {str(e)}"}
                                 ],
                                 "isError": True
                             }
                         }
-                    sys.stdout.write(json.dumps(response) + "\n")
-                    sys.stdout.flush()
-            else:
-                if msg_id is not None:
+                else:
                     response = {
                         "jsonrpc": "2.0",
                         "id": msg_id,
                         "error": {
                             "code": -32601,
-                            "message": f"Method not found: {method}"
+                            "message": f"Method/tool not found: {tool_name}"
                         }
                     }
-                    sys.stdout.write(json.dumps(response) + "\n")
-                    sys.stdout.flush()
+
+                sys.stdout.write(json.dumps(response) + "\n")
+                sys.stdout.flush()
+
         except Exception as e:
-            log(f"Unhandled error in loop: {str(e)}")
+            log(f"Error processing message: {e}")
+
 
 if __name__ == "__main__":
     main()

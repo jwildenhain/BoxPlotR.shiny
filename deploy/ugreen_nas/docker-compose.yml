@@ -1,0 +1,24 @@
+services:
+  boxplotr-shiny:
+    image: boxplotr:v2.2
+    container_name: boxplotr-shiny
+    restart: unless-stopped
+    ports:
+      - "${BOXPLOTR_PORT:-3838}:3838"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/opt/shiny-server/ext/node/bin/node",
+          "-e",
+          "fetch('http://127.0.0.1:3838/robots.txt').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

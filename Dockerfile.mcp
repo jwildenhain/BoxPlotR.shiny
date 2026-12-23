@@ -5,7 +5,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN install2.r --error --skipinstalled \
-    beanplot beeswarm ggplot2 RColorBrewer sm tidyr vioplot
+    beanplot beeswarm ggplot2 jsonlite RColorBrewer sm tidyr vioplot
 
 WORKDIR /opt/boxplotr-mcp
 COPY requirements-mcp.txt ./
@@ -15,7 +15,8 @@ RUN python3 -m venv .venv \
 COPY deploy/boxplotr_mcp/app.py ./
 COPY tests/test_mcp_regressions.py tests/test_mcp_gateway.py \
     /srv/shiny-server/boxplotr/tests/
-COPY boxplotr_mcp_server.py BoxPlotR_functions.R boxplot_stats_Function.R \
+COPY boxplotr_mcp_server.py BoxPlotR_data.R BoxPlotR_functions.R \
+    BoxPlotR_stats.R BoxPlotR_plot.R boxplot_stats_Function.R \
     MyBeanplot.R MyVioplot.R /srv/shiny-server/boxplotr/
 
 RUN groupadd --system shiny \
