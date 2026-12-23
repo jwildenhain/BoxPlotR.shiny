@@ -98,8 +98,28 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
                                  transparent_background = FALSE,
                                  unfilled_shapes = FALSE) {
   nr_of_samples <- ncol(plot_data)
+  my_range <- switch(as.character(cfg$whisker_type), "0" = -1.5, "1" = 0, 5)
+
+  # Enforce strictly positive observations on log scale to prevent NaN/Inf crashes
+  if (isTRUE(cfg$log_scale)) {
+    all_vals <- unlist(plot_data, use.names = FALSE)
+    pos_vals <- all_vals[!is.na(all_vals) & all_vals > 0]
+    if (length(pos_vals) == 0) {
+      boxplotr_input_error(
+        "Log scale requires strictly positive values (> 0). Disable log scale or use positive observations."
+      )
+    }
+    if (any(!is.na(all_vals) & all_vals <= 0)) {
+      for (i in seq_len(nr_of_samples)) {
+        v <- plot_data[[i]]
+        v[!is.na(v) & v <= 0] <- NA_real_
+        plot_data[[i]] <- v
+      }
+      bp_stats <- NULL
+    }
+  }
+
   if (is.null(bp_stats)) {
-    my_range <- switch(as.character(cfg$whisker_type), "0" = -1.5, "1" = 0, 5)
     bp_stats <- boxplot(plot_data, na.rm = TRUE, range = my_range, plot = FALSE)
   }
 
@@ -132,6 +152,9 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
   }
 
   ref_lines <- boxplotr_parse_ref_lines(cfg$ref_lines_val)
+  if (isTRUE(cfg$log_scale) && nrow(ref_lines) > 0) {
+    ref_lines <- ref_lines[ref_lines$value > 0, , drop = FALSE]
+  }
   data_range <- range(plot_data, na.rm = TRUE)
   if (nrow(ref_lines) > 0) {
     data_range <- range(c(data_range, ref_lines$value), na.rm = TRUE)
@@ -152,7 +175,7 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
     )
   }
 
-  # Parse manual axis limits
+  # Parse manual axis limits (guard against non-positive lower limit on log scale)
   lims <- NULL
   if (!isTRUE(cfg$my_orientation) && nzchar(trimws(cfg$ylimit_val))) {
     parts <- suppressWarnings(as.numeric(gsub("\\s", "", strsplit(cfg$ylimit_val, ",")[[1]])))
@@ -163,6 +186,13 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
     parts <- suppressWarnings(as.numeric(gsub("\\s", "", strsplit(cfg$xlimit_val, ",")[[1]])))
     if (length(parts) >= 2 && all(is.finite(parts[1:2])) && parts[1] < parts[2]) {
       lims <- parts[1:2]
+    }
+  }
+  if (!is.null(lims) && isTRUE(cfg$log_scale)) {
+    if (lims[2] <= 0) {
+      lims <- NULL
+    } else if (lims[1] <= 0) {
+      lims[1] <- min(min_pos * 0.5, lims[2] / 10)
     }
   }
 
@@ -340,15 +370,29 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
         if (length(vals) < 2) return(NULL)
         if (isTRUE(cfg$log_scale)) {
           lv <- log10(vals)
-          d <- stats::density(lv, from = min(lv), to = max(lv))
-          y_pts <- 10^d$x
+          if (diff(range(lv)) <= 0) {
+            y_pts <- 10^seq(lv[1] - 0.05, lv[1] + 0.05, length.out = 20)
+            w_scaled <- rep(0.22, 20)
+          } else {
+            d <- stats::density(lv, from = min(lv), to = max(lv))
+            max_d <- max(d$y)
+            if (!is.finite(max_d) || max_d <= 0) return(NULL)
+            y_pts <- 10^d$x
+            w_scaled <- (d$y / max_d) * 0.36
+          }
         } else {
-          d <- stats::density(vals, from = min(vals), to = max(vals))
-          y_pts <- d$x
+          if (diff(range(vals)) <= 0) {
+            pad <- max(abs(vals[1]) * 0.02, 0.1)
+            y_pts <- seq(vals[1] - pad, vals[1] + pad, length.out = 20)
+            w_scaled <- rep(0.22, 20)
+          } else {
+            d <- stats::density(vals, from = min(vals), to = max(vals))
+            max_d <- max(d$y)
+            if (!is.finite(max_d) || max_d <= 0) return(NULL)
+            y_pts <- d$x
+            w_scaled <- (d$y / max_d) * 0.36
+          }
         }
-        max_d <- max(d$y)
-        if (!is.finite(max_d) || max_d <= 0) return(NULL)
-        w_scaled <- (d$y / max_d) * 0.36
         data.frame(
           Group = factor(colnames(plot_data)[i], levels = colnames(plot_data)),
           x = c(i + 0.08, i + 0.08 + w_scaled, i + 0.08),
@@ -393,8 +437,7 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
       }
     }
 
-    p <- p + scale_fill_manual(values = plot_colours, na.value = NA, drop = FALSE) +
-      scale_color_manual(values = point_colors, drop = FALSE)
+    p <- p + scale_fill_manual(values = plot_colours, na.value = NA, drop = FALSE)
 
     # Paired connecting lines
     if (isTRUE(cfg$paired_lines) && nr_of_samples >= 2 && nrow(df_long) > 0) {
@@ -413,6 +456,9 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
       df_long_small
     } else {
       NULL
+    }
+    if ((is_raincloud && nrow(df_long_valid) > 0) || (!is.null(pts_to_draw) && nrow(pts_to_draw) > 0)) {
+      p <- p + scale_color_manual(values = point_colors, drop = FALSE)
     }
     if (!is.null(pts_to_draw) && nrow(pts_to_draw) > 0) {
       pt_trans <- max(0.01, min(1, 1 - (as.numeric(cfg$point_transparency) / 100)))
@@ -455,7 +501,11 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
           t_val <- qt((1 + ci_level_num / 100) / 2, df = n - 1)
           me <- t_val * se
           m <- mean(x, na.rm = TRUE)
-          c(ymin = m - me, ymax = m + me)
+          lo <- m - me
+          if (isTRUE(cfg$log_scale) && (!is.finite(lo) || lo <= 0)) {
+            lo <- min_pos * 0.5
+          }
+          c(ymin = lo, ymax = m + me)
         }
         p <- p + stat_summary(
           data = df_long,
@@ -753,21 +803,44 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
     )
   } else if (cfg$other_plot_type == "1") { # Bean plot
     my_beanplot_center <- if (cfg$bean_plot_median_mean == 0) "median" else "mean"
-    if (length(not_plot_points) > 0) {
-      beanplot(
-        data.frame(plot_data_m[, not_plot_points, drop = FALSE], check.names = FALSE),
-        at = not_plot_points,
-        xlim = c(0.5, nr_of_samples + 0.5),
-        ylim = vals_lim,
-        col = bean_colours,
-        horizontal = isTRUE(cfg$my_orientation),
-        border = cfg$bean_border,
-        what = c(1, 1, 1, as.logical(cfg$bean_plot_median_mean)),
-        cex.axis = cfg$cex_axis / 10,
-        overallline = my_beanplot_center,
-        names = colnames(plot_data)[not_plot_points],
-        frame.plot = FALSE,
-        log = my_log
+    bean_valid_idx <- not_plot_points[vapply(not_plot_points, function(i) {
+      sum(!is.na(plot_data_m[[i]])) >= 2
+    }, logical(1))]
+    if (length(bean_valid_idx) > 0) {
+      bean_df <- data.frame(plot_data_m[, bean_valid_idx, drop = FALSE], check.names = FALSE)
+      has_constant <- any(vapply(bean_df, function(col) {
+        vals <- na.omit(col)
+        length(unique(vals)) < 2
+      }, logical(1)))
+      bean_bw <- if (has_constant) {
+        if (isTRUE(cfg$log_scale)) 0.15 else max(0.2, diff(range(bean_df, na.rm = TRUE)) * 0.08)
+      } else {
+        "SJ-dpi"
+      }
+      run_bean <- function(bw_arg) {
+        beanplot(
+          bean_df,
+          at = bean_valid_idx,
+          bw = bw_arg,
+          xlim = c(0.5, nr_of_samples + 0.5),
+          ylim = vals_lim,
+          col = bean_colours,
+          horizontal = isTRUE(cfg$my_orientation),
+          border = cfg$bean_border,
+          what = c(1, 1, 1, as.logical(cfg$bean_plot_median_mean)),
+          cex.axis = cfg$cex_axis / 10,
+          overallline = my_beanplot_center,
+          names = colnames(plot_data)[bean_valid_idx],
+          frame.plot = FALSE,
+          log = my_log
+        )
+      }
+      tryCatch(
+        run_bean(bean_bw),
+        error = function(e) {
+          fallback_bw <- if (isTRUE(cfg$log_scale)) 0.2 else max(0.2, diff(range(bean_df, na.rm = TRUE)) * 0.1)
+          run_bean(fallback_bw)
+        }
       )
       axis(
         if (isTRUE(cfg$my_orientation)) 2 else 1,
@@ -805,13 +878,23 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
       if (length(vals) >= 2) {
         if (isTRUE(cfg$log_scale)) {
           lv <- log10(vals)
-          d <- stats::density(lv, from = min(lv), to = max(lv))
-          y_pts <- 10^d$x
+          if (diff(range(lv)) <= 0) {
+            y_pts <- 10^seq(lv[1] - 0.05, lv[1] + 0.05, length.out = 20)
+            w_sc <- rep(0.22, 20)
+          } else {
+            d <- stats::density(lv, from = min(lv), to = max(lv))
+            y_pts <- 10^d$x
+            w_sc <- (d$y / max(d$y)) * 0.36
+          }
+        } else if (diff(range(vals)) <= 0) {
+          pad <- max(abs(vals[1]) * 0.02, 0.1)
+          y_pts <- seq(vals[1] - pad, vals[1] + pad, length.out = 20)
+          w_sc <- rep(0.22, 20)
         } else {
           d <- stats::density(vals, from = min(vals), to = max(vals))
           y_pts <- d$x
+          w_sc <- (d$y / max(d$y)) * 0.36
         }
-        w_sc <- (d$y / max(d$y)) * 0.36
         xs <- c(i + 0.08, i + 0.08 + w_sc, i + 0.08)
         ys <- c(y_pts[1], y_pts, y_pts[length(y_pts)])
         if (isTRUE(cfg$my_orientation)) {
@@ -908,6 +991,9 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
           t_value <- qt((1 + as.numeric(cfg$mean_ci) / 100) / 2, df = n - 1)
           margin_error <- t_value * standard_error
           lower_ci <- boxplot_means[i] - margin_error
+          if (isTRUE(cfg$log_scale) && (!is.finite(lower_ci) || lower_ci <= 0)) {
+            lower_ci <- min_pos * 0.5
+          }
           upper_ci <- boxplot_means[i] + margin_error
           if (isTRUE(cfg$my_orientation)) {
             lines(c(lower_ci, upper_ci), c(i, i), col = "red", lwd = 2)

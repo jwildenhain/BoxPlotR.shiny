@@ -337,3 +337,109 @@ test_that("full Shiny server exercises v2.2 features and all download handlers",
     })
   })
 })
+
+test_that("exhaustive log-scale and settings permutation matrix passes across both engines and edge datasets", {
+  d_pos <- as.data.frame(readxl::read_excel(file.path(test_root, "Boxplot_testData3.xlsx")), check.names = FALSE)
+  d_neg <- read.table(file.path(test_root, "Boxplot_testData2.csv"), sep = ",", header = TRUE, fill = TRUE, check.names = FALSE)
+  d_const <- data.frame(Const = c(5, 5, 5, 5, 5), Norm = c(1, 2, 3, 4, 5))
+  d_one <- data.frame(OnlyOne = c(2, 4, 8, 16, 32, 64))
+  d_small <- data.frame(Tiny = c(10, 20, 30, NA, NA, NA), Big = c(5, 15, 25, 35, 45, 55))
+  d_allneg <- data.frame(NegA = c(-10, -20, -30, -40), NegB = c(-5, -15, -25, -35))
+
+  make_cfg <- function(...) {
+    base <- list(
+      plot_engine = "ggplot", plot_type = "0", other_plot_type = "0",
+      violin_add_box = FALSE, bean_plot_median_mean = 0, whisker_type = 0,
+      my_varwidth = FALSE, my_notch = FALSE, show_data_points = FALSE,
+      datapoint_type = 0, add_means = FALSE, add_mean_ci = FALSE, mean_ci = 95,
+      log_scale = TRUE, my_orientation = FALSE, add_grid = 1,
+      show_nr_of_points = TRUE, style_guide = "none", color_palette = "okabe_ito",
+      plot_data_points = FALSE, nr_of_data_points = 5, xaxis_label_angle = TRUE,
+      paired_lines = TRUE, ref_lines_val = "0:Zero, 10:Ten", show_sig = TRUE,
+      sig_label_type = "stars", sig_only_significant = FALSE,
+      cex_title = 14, cex_axislabel = 12, cex_axis = 10,
+      my_title = "Log Matrix", my_subtitle = "Permutations", my_xlab = "X", my_ylab = "Y",
+      ylimit_val = "", xlimit_val = "",
+      my_colours_val = "light grey, white", my_other_colours_val = "light grey, white",
+      point_colors_val = "black, red", violin_border = "grey", bean_border = "grey",
+      point_transparency = 50, point_size = 10
+    )
+    ov <- list(...)
+    for (nm in names(ov)) base[[nm]] <- ov[[nm]]
+    base
+  }
+
+  run_case <- function(data, cfg) {
+    tmp <- tempfile(fileext = ".pdf")
+    on.exit(unlink(tmp), add = TRUE)
+    grDevices::cairo_pdf(tmp, width = 7, height = 5)
+    on.exit(dev.off(), add = TRUE)
+    rng <- switch(as.character(cfg$whisker_type), "0" = -1.5, "1" = 0, 5)
+    bp <- boxplot(data, na.rm = TRUE, range = rng, plot = FALSE)
+    pw <- if (isTRUE(cfg$show_sig)) boxplotr_pairwise_tests(data, method = "wilcox", p_adjust = "BH") else NULL
+    boxplotr_render_plot(data, cfg, bp_stats = bp, pw_tests = pw)
+    TRUE
+  }
+
+  # 1. Multi-order-of-magnitude log_scale=TRUE matrix:
+  # 2 engines x 2 orientations x 5 plot modes x 3 whisker definitions x 3 point types = 180 cases
+  count <- 0L
+  for (eng in c("ggplot", "classic")) {
+    for (orient in c(FALSE, TRUE)) {
+      for (pt_case in list(
+        list(pt = "0", opt = "0", vab = FALSE),
+        list(pt = "1", opt = "0", vab = FALSE),
+        list(pt = "1", opt = "0", vab = TRUE),
+        list(pt = "1", opt = "1", vab = FALSE),
+        list(pt = "1", opt = "2", vab = FALSE)
+      )) {
+        for (wt in c(0, 1, 2)) {
+          for (dp in c(0, 1, 2)) {
+            cfg <- make_cfg(
+              plot_engine = eng, my_orientation = orient,
+              plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab,
+              whisker_type = wt, my_notch = TRUE, my_varwidth = TRUE,
+              show_data_points = TRUE, datapoint_type = dp,
+              add_means = TRUE, add_mean_ci = TRUE, log_scale = TRUE
+            )
+            expect_true(run_case(d_pos, cfg))
+            count <- count + 1L
+          }
+        }
+      }
+    }
+  }
+  expect_equal(count, 180L)
+
+  # 2. Style guides + custom limits (including non-positive lower limit clamped on log scale)
+  for (eng in c("ggplot", "classic")) {
+    for (sg in c("none", "nature", "science", "economist", "ft")) {
+      expect_true(run_case(d_pos, make_cfg(plot_engine = eng, style_guide = sg, ylimit_val = "0,100000", log_scale = TRUE)))
+      expect_true(run_case(d_pos, make_cfg(plot_engine = eng, style_guide = sg, my_orientation = TRUE, xlimit_val = "-5,100000", log_scale = TRUE)))
+    }
+  }
+
+  # 3. Edge datasets on linear AND log scale across all plot types & both engines
+  for (eng in c("ggplot", "classic")) {
+    for (ls in c(FALSE, TRUE)) {
+      for (pt_case in list(
+        list(pt = "0", opt = "0", vab = FALSE),
+        list(pt = "1", opt = "0", vab = TRUE),
+        list(pt = "1", opt = "1", vab = FALSE),
+        list(pt = "1", opt = "2", vab = FALSE)
+      )) {
+        expect_true(run_case(d_neg, make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, my_notch = TRUE, add_means = TRUE, add_mean_ci = TRUE, show_data_points = TRUE, datapoint_type = 1)))
+        expect_true(run_case(d_const, make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, my_notch = TRUE, add_means = TRUE, add_mean_ci = TRUE)))
+        expect_true(run_case(d_one, make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, my_notch = TRUE, add_means = TRUE, add_mean_ci = TRUE)))
+        expect_true(run_case(d_small, make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, plot_data_points = TRUE, nr_of_data_points = 5)))
+        expect_true(run_case(d_small[, 1, drop = FALSE], make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, plot_data_points = TRUE, nr_of_data_points = 5)))
+      }
+    }
+    # All-negative data with log_scale=TRUE must fail cleanly with boxplotr_input_error
+    expect_error(
+      run_case(d_allneg, make_cfg(plot_engine = eng, log_scale = TRUE)),
+      "strictly positive",
+      class = "boxplotr_input_error"
+    )
+  }
+})

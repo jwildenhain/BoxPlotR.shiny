@@ -492,7 +492,12 @@ shinyServer(function(input, output, session) {
     {
       df <- data_m()
       if (is.null(df)) return(NULL)
-      generate_box_plot(df)
+      tryCatch(
+        generate_box_plot(df),
+        boxplotr_input_error = function(e) {
+          shiny::validate(shiny::need(FALSE, conditionMessage(e)))
+        }
+      )
     },
     height = function() safe_num(input$myHeight, 550),
     width = function() safe_num(input$myWidth, 750)
