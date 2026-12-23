@@ -222,24 +222,51 @@ boxplotr_pairwise_tests <- function(data, method = "wilcox",
   k <- ncol(data)
   col_names <- colnames(data)
 
-  # Omnibus test for >= 3 groups
+  # Omnibus test for >= 3 groups (uses repeated-measures tests when paired = TRUE)
   omnibus <- NULL
   if (k >= 3) {
-    df_long <- data.frame(
-      Value = unlist(data, use.names = FALSE),
-      Group = factor(rep(col_names, each = nrow(data)), levels = col_names)
-    )
-    df_long <- na.omit(df_long)
-    if (nrow(df_long) >= 3 && length(unique(df_long$Group)) >= 2) {
-      omnibus <- tryCatch({
-        if (method == "wilcox") {
-          res <- stats::kruskal.test(Value ~ Group, data = df_long)
-          list(method = "Kruskal-Wallis", statistic = unname(res$statistic), p_value = unname(res$p.value))
-        } else {
-          res <- stats::oneway.test(Value ~ Group, data = df_long, var.equal = FALSE)
-          list(method = "Welch ANOVA", statistic = unname(res$statistic), p_value = unname(res$p.value))
-        }
-      }, error = function(e) NULL)
+    if (isTRUE(paired)) {
+      complete_idx <- stats::complete.cases(data)
+      if (sum(complete_idx) >= 2) {
+        complete_mat <- as.matrix(data[complete_idx, , drop = FALSE])
+        omnibus <- tryCatch({
+          if (method == "wilcox") {
+            res <- stats::friedman.test(complete_mat)
+            list(method = "Friedman (paired)", statistic = unname(as.numeric(res$statistic)), p_value = unname(as.numeric(res$p.value)))
+          } else {
+            n_blk <- nrow(complete_mat)
+            df_rm <- data.frame(
+              Value = as.numeric(complete_mat),
+              Group = factor(rep(col_names, each = n_blk), levels = col_names),
+              Subject = factor(rep(seq_len(n_blk), times = k))
+            )
+            fit <- summary(stats::aov(Value ~ Group + Error(Subject), data = df_rm))
+            within_tbl <- fit[["Error: Within"]][[1]]
+            list(
+              method = "Repeated-measures ANOVA",
+              statistic = unname(as.numeric(within_tbl["Group", "F value"])),
+              p_value = unname(as.numeric(within_tbl["Group", "Pr(>F)"]))
+            )
+          }
+        }, error = function(e) NULL)
+      }
+    } else {
+      df_long <- data.frame(
+        Value = unlist(data, use.names = FALSE),
+        Group = factor(rep(col_names, each = nrow(data)), levels = col_names)
+      )
+      df_long <- na.omit(df_long)
+      if (nrow(df_long) >= 3 && length(unique(df_long$Group)) >= 2) {
+        omnibus <- tryCatch({
+          if (method == "wilcox") {
+            res <- stats::kruskal.test(Value ~ Group, data = df_long)
+            list(method = "Kruskal-Wallis", statistic = unname(as.numeric(res$statistic)), p_value = unname(as.numeric(res$p.value)))
+          } else {
+            res <- stats::oneway.test(Value ~ Group, data = df_long, var.equal = FALSE)
+            list(method = "Welch ANOVA", statistic = unname(as.numeric(res$statistic)), p_value = unname(as.numeric(res$p.value)))
+          }
+        }, error = function(e) NULL)
+      }
     }
   }
 

@@ -106,8 +106,28 @@ test_that("expanded summary statistics and pairwise significance tests match bas
   expect_true(row_ch$Significance %in% c("***", "****", "**", "*"))
 
   pw_t <- boxplotr_pairwise_tests(d, method = "t_test", p_adjust = "bonferroni", paired = TRUE)
-  expect_equal(pw_t$omnibus$method, "Welch ANOVA")
+  expect_equal(pw_t$omnibus$method, "Repeated-measures ANOVA")
   expect_equal(unique(pw_t$pairwise$Test), "Paired t-test")
+
+  pw_wp <- boxplotr_pairwise_tests(d, method = "wilcox", p_adjust = "holm", paired = TRUE)
+  expect_equal(pw_wp$omnibus$method, "Friedman (paired)")
+  expect_equal(pw_wp$omnibus$p_value, unname(stats::friedman.test(as.matrix(d))$p.value), tolerance = 1e-12)
+  expect_equal(unique(pw_wp$pairwise$Test), "Wilcoxon signed-rank")
+
+  # Verify all 4 p-adjustment methods match stats::pairwise.wilcox.test & stats::pairwise.t.test
+  df_l <- data.frame(Value = unlist(d, use.names = FALSE), Group = factor(rep(colnames(d), each = nrow(d)), levels = colnames(d)))
+  for (adj in c("BH", "holm", "bonferroni", "none")) {
+    pw_check <- boxplotr_pairwise_tests(d, method = "wilcox", p_adjust = adj, paired = FALSE)
+    ref_mat <- suppressWarnings(stats::pairwise.wilcox.test(df_l$Value, df_l$Group, p.adjust.method = adj, exact = FALSE))$p.value
+    for (r in seq_len(nrow(pw_check$pairwise))) {
+      expect_equal(pw_check$pairwise$p_adj[r], ref_mat[pw_check$pairwise$Group2[r], pw_check$pairwise$Group1[r]], tolerance = 1e-12)
+    }
+    pt_check <- boxplotr_pairwise_tests(d, method = "t_test", p_adjust = adj, paired = FALSE)
+    ref_tmat <- stats::pairwise.t.test(df_l$Value, df_l$Group, p.adjust.method = adj, pool.sd = FALSE)$p.value
+    for (r in seq_len(nrow(pt_check$pairwise))) {
+      expect_equal(pt_check$pairwise$p_adj[r], ref_tmat[pt_check$pairwise$Group2[r], pt_check$pairwise$Group1[r]], tolerance = 1e-12)
+    }
+  }
 })
 
 test_that("reference line parser handles labelled and unlabelled values", {

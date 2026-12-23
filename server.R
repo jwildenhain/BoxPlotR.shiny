@@ -709,6 +709,14 @@ shinyServer(function(input, output, session) {
     } else {
       NULL
     }
+    log_note <- if (safe_flag(input$logScale, FALSE) && identical(pw$method, "t_test")) {
+      p(
+        style = "font-size:12.5px !important; color:#64748b !important; margin-top:8px;",
+        "Note: Parametric t-test / ANOVA p-values are computed on the original (untransformed) input scale. Rank-based tests (Mann-Whitney U / Kruskal-Wallis / Friedman) are invariant to logarithmic scaling."
+      )
+    } else {
+      NULL
+    }
     div(
       class = "table-card",
       style = "margin-top: 20px;",
@@ -718,7 +726,8 @@ shinyServer(function(input, output, session) {
         downloadButton("downloadPairwiseCSV", "Download p-values (.CSV)")
       ),
       omni_banner,
-      tableOutput("pairwiseStatsTable")
+      tableOutput("pairwiseStatsTable"),
+      log_note
     )
   })
 
