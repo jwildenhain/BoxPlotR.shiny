@@ -4,7 +4,7 @@ function boot(host, options={}){
  const calls=[],listeners={},response={ok:true};
  const window={location:{hostname:host,origin:'https://'+host,pathname:options.path||'/',href:'https://'+host+'/',search:options.search||''},dataLayer:[],history:{pushState(){},replaceState(){}},addEventListener(){},setTimeout:fn=>fn(),fetch:()=>Promise.resolve(response)};
  const state={homeRendered:false,observer:null};
- const document={title:options.title||'',body:{},head:{appendChild(){}},createElement:()=>({}),addEventListener:(name,fn)=>listeners[name]=fn,querySelector:()=>state.homeRendered?{}:null,querySelectorAll:()=>options.buttons||[]};
+ const document={title:options.title||'',body:{},head:{appendChild(){}},createElement:()=>({}),addEventListener:(name,fn)=>{const previous=listeners[name];listeners[name]=event=>{if(previous)previous(event);fn(event);};},querySelector:()=>state.homeRendered?{}:null,querySelectorAll:()=>options.buttons||[]};
  window.MutationObserver=class { constructor(callback){state.observer=callback;} observe(){} };
  window.gtag=(...args)=>calls.push(args);
  vm.runInNewContext(source,{window,document,navigator:{userAgent:options.userAgent||'Browser'},Set,URL,URLSearchParams,Date});
@@ -14,10 +14,12 @@ function boot(host, options={}){
  for(const app of ['boxplotr','growthcurve','checkerboardr']){
   const s=boot(app+'.chemgrid.org');
   assert.equal(s.calls.filter(c=>c[0]==='config').length,2);
+  assert(s.calls.filter(c=>c[0]==='config').every(c=>c[2].app_name===app));
   for(const [id,fmt] of (app==='growthcurve'?[['wellPlotDownload','pdf'],['PlateParameterTableDownload','csv']]:[['downloadPlotPDF','pdf'],['downloadPlotSVG','svg'],['downloadMatrixCSV','csv']])){
    const link={id,classList:{contains:()=>false},getAttribute:n=>n==='href'?'/session/download':null};
    s.listeners.click({target:{closest:sel=>sel==='a.shiny-download-link'?link:null}});
    const e=s.calls.at(-1);assert.equal(e[1],'file_download');assert.equal(e[2].file_extension,fmt);assert.equal(e[2].app_name,app);assert.equal(e[2].interface,'web');assert(e[2].send_to.includes('G-LMCPLNFJPV'));assert.equal(e[2].send_to.length,2);
+   assert(s.calls.some(c=>c[1]==='web_result_download'&&c[2].output_format===fmt));
   }
   const before=s.calls.length;
   s.listeners.change({target:{id:'upload',files:[],matches:()=>true}});assert.equal(s.calls.length,before);

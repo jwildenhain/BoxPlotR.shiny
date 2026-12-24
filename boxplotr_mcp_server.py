@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import base64
 import mimetypes
+import re
 import time
 from datetime import datetime, timezone
 
@@ -465,8 +466,9 @@ if (requireNamespace("jsonlite", quietly = TRUE)) {
         "__HEIGHT_IN__": str(float(height_in)),
         "__DPI__": str(int(round(dpi))),
     }
-    for token, val in replacements.items():
-        r_code = r_code.replace(token, val)
+    # Substitute template tokens once: inserted user text must remain literal.
+    r_code = re.sub("|".join(map(re.escape, replacements)),
+                    lambda match: replacements[match.group(0)], r_code)
 
     with tempfile.NamedTemporaryFile(suffix=".R", mode="w", delete=False) as f:
         f.write(r_code)

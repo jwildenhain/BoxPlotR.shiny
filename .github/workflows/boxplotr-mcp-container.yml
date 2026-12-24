@@ -11,6 +11,8 @@ on:
       - "tests/test_mcp_container.py"
       - "tests/test_mcp_regressions.py"
       - "tests/test_mcp_gateway.py"
+      - "tests/test_v22_mcp.py"
+      - "tests/test_mcp_v22_container.py"
       - ".github/workflows/boxplotr-mcp-container.yml"
   pull_request:
     paths:
@@ -22,6 +24,8 @@ on:
       - "tests/test_mcp_container.py"
       - "tests/test_mcp_regressions.py"
       - "tests/test_mcp_gateway.py"
+      - "tests/test_v22_mcp.py"
+      - "tests/test_mcp_v22_container.py"
       - ".github/workflows/boxplotr-mcp-container.yml"
   workflow_dispatch:
 
@@ -59,6 +63,10 @@ jobs:
           exit 1
       - name: Test health, MCP and rendering
         run: python3 tests/test_mcp_container.py
+      - name: Test v2.2 long-format plots and structured statistics over HTTP
+        run: python3 tests/test_mcp_v22_container.py http://127.0.0.1:8765
+      - name: Test v2.2 stdio statistics and formats
+        run: docker exec boxplotr-mcp /opt/boxplotr-mcp/.venv/bin/python -m unittest discover -s /srv/shiny-server/boxplotr/tests -p test_v22_mcp.py -v
       - name: Test whisker statistics and all output formats
         run: docker exec boxplotr-mcp /opt/boxplotr-mcp/.venv/bin/python -m unittest discover -s /srv/shiny-server/boxplotr/tests -p test_mcp_regressions.py -v
       - name: Test privacy-safe export analytics

@@ -52,12 +52,13 @@
   // A browser can translate the tab title after the initial page view.
   // Set the Analytics title before configuring either destination so automatic events inherit it too.
   if (appName === "boxplotr") window.gtag("set", "page_title", appTitle);
-  var tagOptions = {send_page_view:false,cookie_domain:"chemgrid.org",allow_google_signals:false,allow_ad_personalization_signals:false,interface:"web"};
+  window.gtag("set", {app_name:appName,interface:"web"});
+  var tagOptions = {app_name:appName,send_page_view:false,cookie_domain:"chemgrid.org",allow_google_signals:false,allow_ad_personalization_signals:false,interface:"web"};
   window.gtag("config", googleTagId, tagOptions);
   if (measurementId !== centralMeasurementId) {
     window.gtag("config", centralMeasurementId, tagOptions);
   }
-  window.gtag("set", {app_name:appName,interface:"web"});
+
 
   function safeName(value) {
     return String(value || "unknown").toLowerCase()
@@ -95,6 +96,16 @@
     return document.querySelector('.introPage #start-research') ? "/home" : null;
   }
 
+  var started = false;
+  function startApp() {
+    if (started) return;
+    started = true;
+    sendAppEvent("web_app_start", {});
+  }
+  function complete(kind) {
+    sendAppEvent("web_analysis_complete", {analysis_type:kind});
+  }
+  var shiny = /^(boxplotr|checkerboardr|growthcurve)$/.test(appName);
   var lastPath = "";
   function sendHomepageEvent(name) {
     sendAppEvent(name, {view_name:"home",homepage_version:homepageVersion,tracking_version:trackingVersion,
@@ -104,6 +115,7 @@
     var path = analyticsPath();
     if (!path || path === lastPath) return;
     lastPath = path;
+    if (!shiny) startApp();
     var reportPath = appName === "chemgrid" ? path : "/apps/" + appName + path;
     if (appName === "chemgrid") window.gtag("set", {page_location:window.location.origin+path,page_path:reportPath});
     window.gtag("event", "page_view", {app_name:appName,interface:"web",send_to:eventDestinations,page_title:appTitle,page_location:window.location.origin+path,page_path:reportPath});
@@ -147,12 +159,52 @@
     }, true);
   }
   // Count completed searches by category, never by the submitted query or SMILES.
-  if (appName === "chemgrid" && window.fetch) {
+  if (!shiny && window.fetch) {
+    // Job identifiers never leave this page. Ignore prior jobs and duplicate polls.
+    var pending = new Set();
+    function observeResult(path, method, result) {
+      var kind;
+      if (appName === "chemgrid" && path === "/api/v1/structures/predict") kind = "activity_prediction";
+      if (appName === "molclass") {
+        if (/^\/api\/v3\/models\/\d+\/molecules\/\d+\/predict$/.test(path)) kind = "model_prediction";
+        if (path === "/api/v1/molecules/predict") kind = "submission";
+        if (/^\/api\/v1\/jobs\/\d+$/.test(path)) kind = "poll";
+      }
+      if (appName === "regnetlab") {
+        if (/^\/api\/(simulate|infer)$/.test(path)) kind = path.slice(5);
+        if (path === "/api/jobs") kind = method === "POST" ? "queue" : "jobs";
+      }
+      if (!kind || (method !== "POST" && kind !== "poll" && kind !== "jobs")) return;
+      result.then(async function (response) {
+        if (!response.ok || response.status === 202 && !["queue","submission"].includes(kind)) return;
+        var body = await response.clone().json();
+        if (!body || body.error || body.ok === false) return;
+        if (kind === "submission") {
+          if (body.jobId != null) pending.add(String(body.jobId));
+        } else if (kind === "poll") {
+          var id = path.split("/").pop();
+          if (body.status === "FAILED") pending.delete(id);
+          if (body.status === "SUCCEEDED" && pending.delete(id)) complete("prediction_job");
+        } else if (kind === "queue" || kind === "jobs") {
+          (body.jobs || []).forEach(function (job) {
+            var id = typeof job === "object" ? job.id : job;
+            if (id == null) return;
+            if (kind === "queue") pending.add(id);
+            if (job.status === "done" && pending.delete(id)) complete("queued_job");
+            if (["failed","cancelled"].includes(job.status)) pending.delete(id);
+          });
+        } else if (kind !== "activity_prediction" || (body.data || body).predictions?.length) complete(kind);
+      }).catch(function () {});
+    }
+
     var originalFetch = window.fetch;
     window.fetch = function (resource, options) {
       var requestResult = originalFetch.apply(this, arguments);
       try {
         var requestUrl = new URL(typeof resource === "string" || resource instanceof URL ? resource : resource.url, window.location.href);
+        if (requestUrl.origin !== window.location.origin) return requestResult;
+        observeResult(requestUrl.pathname, String(options?.method || resource.method || "GET").toUpperCase(), requestResult);
+        if (appName !== "chemgrid") return requestResult;
         var searchTypes = {"/api/v1/compounds/search":"compound","/api/v1/structures/search":"structure","/api/v1/genes/search":"gene"};
         var searchType = requestUrl.origin === window.location.origin && searchTypes[requestUrl.pathname];
         if (searchType) {
@@ -203,11 +255,46 @@
     }, true);
   }
 
-  if (/^(boxplotr|checkerboardr|growthcurve)$/.test(appName)) {
+  // Detached blob links never bubble to document. Track only result links.
+  if (!shiny) {
+    var recordExport = function (link) {
+      if (!link || !link.href) return;
+      var url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.protocol === "blob:" ? !link.download :
+          !/^\/api\/(?:download|export|v1\/compounds\/[^/]+\/targets\/export)\//.test(url.pathname)) return;
+      sendAppEvent("web_result_download", {transport_type:"beacon"});
+    };
+    document.addEventListener("click", function (event) {
+      recordExport(event.target.closest?.("a[href]"));
+    }, true);
+    if (window.HTMLAnchorElement) {
+      var anchor = window.HTMLAnchorElement.prototype;
+      var click = anchor.click;
+      anchor.click = function () {
+        if (!this.isConnected) { try { recordExport(this); } catch (ignore) {} }
+        return click.apply(this, arguments);
+      };
+    }
+  }
+  if (shiny) {
+    var outputs = {
+      boxplotr: ["boxPlot","boxplotStatsTable"],
+      checkerboardr: ["ggplotPlot","plotlyPlot","barometerTable","barometerPlot","checkerboardStatsTable"],
+      growthcurve: ["GCAparams","GCAheatmaps","platePlot","paramPlatePlot","paramPlateDiffPlot","ScreenParameterTable","ODtime","wellPlot"]
+    }[appName];
+    var failedOutputs = new Set();
+    var requestedUntil = 0;
+    function requestResult() { requestedUntil = Date.now() + 120000; }
+    document.addEventListener("input", function (event) {
+      if (event.target.id === "myData" && event.target.value.trim()) requestResult();
+    }, true);
+
     var shinySessionSent = false;
     var sendSessionStart = function () {
       if (shinySessionSent) return;
       shinySessionSent = true;
+      startApp();
       sendAppEvent("app_session_start", {});
       var activeTab = document.querySelector(".nav-tabs li.active a, .tabbable .nav li.active a");
       if (activeTab) {
@@ -227,17 +314,37 @@
           downloadWellPlotData:"csv",downloadWellPlotErrorData:"csv",plateDataDownload:"csv",
           PlateParameterTableDownload:"csv",ScreenParameterTableDownload:"csv"
         };
+        if (/^(downloadSample\d+|downloadPublished|sampleDataDownload\d*)$/.test(download.id)) {
+          sendAppEvent("sample_download", {control_name:safeName(download.id)});
+          return;
+        }
+        // A Shiny download handler can remain enabled while its plot is invalid.
+        var related = {
+          downloadPlotPDF:["boxPlot","ggplotPlot"], downloadPlotEPS:["boxPlot","ggplotPlot"],
+          downloadPlotSVG:["boxPlot","ggplotPlot"], downloadBoxplotData:["boxplotStatsTable"],
+          downloadMatrixCSV:["checkerboardStatsTable"], wellPlotDownload:["wellPlot"],
+          platePlotDownload:["platePlot"], paramPlatePlotDownload:["paramPlatePlot"],
+          paramPlateDiffPlotDownload:["paramPlateDiffPlot"], ScreenParameterTableDownload:["ScreenParameterTable"],
+          PlateParameterTableDownload:["GCAparams"], downloadWellPlotData:["wellPlot"],
+          downloadWellPlotErrorData:["wellPlot"], plateDataDownload:["platePlot"]
+        }[download.id] || [];
+        if (related.some(function (id) {
+          return failedOutputs.has(id) || document.querySelector("#" + id + ".shiny-output-error");
+        })) return;
         var format = downloadFormats[download.id] || "other";
+        if (format !== "other") sendAppEvent("web_result_download", {output_format:format,transport_type:"beacon"});
         sendAppEvent("file_download", {control_name:safeName(download.id),file_extension:format,output_format:format});
         return;
       }
       var action = event.target.closest && event.target.closest(".action-button");
+      if (action && action.id === "quickStart") requestResult();
       if (action) sendAppEvent("app_action", {control_name:safeName(action.id)});
     }, true);
     document.addEventListener("change", function (event) {
       var target = event.target;
       if (target && target.matches && target.matches('input[type="file"]')) {
         if (!target.files || !target.files.length) return;
+        requestResult();
         sendAppEvent("file_upload", {control_name:safeName(target.id),control_type:"file",file_count:target.files ? target.files.length : 0});
         return;
       }
@@ -250,8 +357,19 @@
         var tab = event.target.getAttribute("data-value") || event.target.getAttribute("href") || event.target.textContent;
         sendAppEvent("tab_view", {tab_name:safeName(tab)});
       });
+      window.jQuery(document).on("shiny:error", function (event) {
+        if (outputs.includes(event.name)) {
+          failedOutputs.add(event.name);
+          requestedUntil = 0;
+        }
+      });
       var seenOutputs = new Set();
       window.jQuery(document).on("shiny:value", function (event) {
+        if (event.value && !event.value.error) failedOutputs.delete(event.name);
+        if (outputs.includes(event.name) && requestedUntil > Date.now() && event.value && !event.value.error) {
+          requestedUntil = 0;
+          complete("data_result");
+        }
         var outputName = safeName(event.name);
         if (outputName === "unknown" || seenOutputs.has(outputName)) return;
         seenOutputs.add(outputName);

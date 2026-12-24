@@ -12,6 +12,34 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class MCPv22FeatureTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("Rscript"), "Rscript is required")
+    def test_stdio_rejects_oversized_normalized_groups(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        values = "Group,Value\n" + "\n".join(f"G{i},1" for i in range(101))
+        result = self._rpc({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {
+            "name": "generate_boxplot", "arguments": {
+                "data_config": {"values": values, "data_format": "long", "group_col": "Group", "value_col": "Value"},
+                "overlays": {"show_significance": True},
+                "output_path": str(Path(directory.name) / "groups.pdf"),
+            }}})["result"]
+        self.assertTrue(result.get("isError"), result)
+        self.assertIn("100 groups", result["content"][0]["text"])
+
+    @unittest.skipUnless(shutil.which("Rscript"), "Rscript is required")
+    def test_stdio_rejects_nonpositive_log_data_in_both_engines(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for engine in ("classic", "ggplot2"):
+            result = self._rpc({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {
+                "name": "generate_boxplot", "arguments": {
+                    "data": "A,B\n-100,10\n1,20\n3,30",
+                    "visualization": {"log_scale": True, "plot_engine": engine},
+                    "output_path": str(Path(directory.name) / f"{engine}.pdf"),
+                }}})["result"]
+            self.assertTrue(result.get("isError"), result)
+            self.assertIn("strictly positive", result["content"][0]["text"])
+
     def _rpc(self, payload):
         proc = subprocess.run(
             [sys.executable, str(ROOT / "boxplotr_mcp_server.py")],

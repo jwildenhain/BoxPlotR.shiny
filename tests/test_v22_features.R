@@ -448,7 +448,12 @@ test_that("exhaustive log-scale and settings permutation matrix passes across bo
         list(pt = "1", opt = "1", vab = FALSE),
         list(pt = "1", opt = "2", vab = FALSE)
       )) {
-        expect_true(run_case(d_neg, make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, my_notch = TRUE, add_means = TRUE, add_mean_ci = TRUE, show_data_points = TRUE, datapoint_type = 1)))
+        neg_cfg <- make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, my_notch = TRUE, add_means = TRUE, add_mean_ci = TRUE, show_data_points = TRUE, datapoint_type = 1)
+        if (ls) {
+          expect_error(run_case(d_neg, neg_cfg), "strictly positive", class = "boxplotr_input_error")
+        } else {
+          expect_true(run_case(d_neg, neg_cfg))
+        }
         expect_true(run_case(d_const, make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, my_notch = TRUE, add_means = TRUE, add_mean_ci = TRUE)))
         expect_true(run_case(d_one, make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, my_notch = TRUE, add_means = TRUE, add_mean_ci = TRUE)))
         expect_true(run_case(d_small, make_cfg(plot_engine = eng, log_scale = ls, plot_type = pt_case$pt, other_plot_type = pt_case$opt, violin_add_box = pt_case$vab, plot_data_points = TRUE, nr_of_data_points = 5)))
@@ -461,5 +466,53 @@ test_that("exhaustive log-scale and settings permutation matrix passes across bo
       "strictly positive",
       class = "boxplotr_input_error"
     )
+  }
+})
+
+test_that("long-format numeric text accepts missing values without masking invalid text", {
+  d <- data.frame(G = c("A", "A", "A", "B", "B", "B"),
+                  V = c("1", NA_character_, "", "2", "NA", " 3 "))
+  wide <- boxplotr_long_to_wide(d, "G", "V")
+  expect_equal(wide$A, c(1, NA_real_, NA_real_))
+  expect_equal(wide$B, c(2, NA_real_, 3))
+  d$V[2] <- "invalid"
+  expect_error(boxplotr_long_to_wide(d, "G", "V"), "Non-numeric", class = "boxplotr_input_error")
+})
+
+test_that("subgroup identities do not depend on display label separators", {
+  d <- data.frame(G = c("A | B", "A", "A | B", "A"),
+                  S = c("C", "B | C", "C", "B | C"), V = c(1, 100, 2, 200))
+  wide <- boxplotr_long_to_wide(d, "G", "V", "S")
+  expect_equal(ncol(wide), 2)
+  expect_equal(wide[[1]], c(1, 2))
+  expect_equal(wide[[2]], c(100, 200))
+  expect_equal(anyDuplicated(names(wide)), 0L)
+  meta <- attr(wide, "subgroup_meta")
+  expect_equal(meta$Column, names(wide))
+  expect_equal(meta$Group, c("A | B", "A"))
+  expect_equal(meta$Subgroup, c("C", "B | C"))
+})
+
+test_that("normalized group limits cover wide, long and subgroup inputs", {
+  d <- data.frame(G = paste0("G", seq_len(100)), V = seq_len(100))
+  expect_equal(ncol(boxplotr_long_to_wide(d, "G", "V")), 100)
+  too_many <- rbind(d, data.frame(G = "G101", V = 101))
+  expect_error(boxplotr_long_to_wide(too_many, "G", "V"), "100 groups", class = "boxplotr_input_error")
+  too_many$S <- too_many$G
+  too_many$G <- "one group"
+  expect_error(boxplotr_long_to_wide(too_many, "G", "V", "S"), "100 groups", class = "boxplotr_input_error")
+  expect_error(boxplotr_numeric_data(as.data.frame(matrix(1, nrow = 2, ncol = 101))), "100 groups")
+})
+
+test_that("log scale rejects nonpositive observations rather than changing sample statistics", {
+  for (eng in c("classic", "ggplot")) {
+    for (bad in c(-100, 0)) {
+      d <- data.frame(A = c(bad, 1, 3), B = c(10, 20, 30))
+      bp <- boxplot(d, plot = FALSE)
+      expect_equal(bp$n[1], 3)
+      expect_error(boxplotr_render_plot(d, list(plot_engine = eng, log_scale = TRUE, whisker_type = 0), bp),
+                   "strictly positive", class = "boxplotr_input_error")
+      expect_equal(d$A, c(bad, 1, 3))
+    }
   }
 })

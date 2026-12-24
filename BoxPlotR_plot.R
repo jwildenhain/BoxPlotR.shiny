@@ -100,22 +100,13 @@ boxplotr_render_plot <- function(plot_data, cfg, bp_stats = NULL, pw_tests = NUL
   nr_of_samples <- ncol(plot_data)
   my_range <- switch(as.character(cfg$whisker_type), "0" = -1.5, "1" = 0, 5)
 
-  # Enforce strictly positive observations on log scale to prevent NaN/Inf crashes
+  # Reject unsupported observations instead of silently changing the population.
   if (isTRUE(cfg$log_scale)) {
     all_vals <- unlist(plot_data, use.names = FALSE)
-    pos_vals <- all_vals[!is.na(all_vals) & all_vals > 0]
-    if (length(pos_vals) == 0) {
+    if (any(!is.na(all_vals) & all_vals <= 0)) {
       boxplotr_input_error(
         "Log scale requires strictly positive values (> 0). Disable log scale or use positive observations."
       )
-    }
-    if (any(!is.na(all_vals) & all_vals <= 0)) {
-      for (i in seq_len(nr_of_samples)) {
-        v <- plot_data[[i]]
-        v[!is.na(v) & v <= 0] <- NA_real_
-        plot_data[[i]] <- v
-      }
-      bp_stats <- NULL
     }
   }
 

@@ -164,6 +164,9 @@ def validate_data(
         grp_idx = header.index(group_col) if group_col and group_col in header else (0 if val_idx != 0 else 1)
         if grp_idx == val_idx:
             raise ValueError("group_col and value_col must refer to different columns")
+        groups = {row[grp_idx].strip() for row in parsed[1:] if row[grp_idx].strip()}
+        if len(groups) > MAX_COLUMNS:
+            raise ValueError(f"Dataset is limited to {MAX_COLUMNS} groups")
         for row in parsed[1:]:
             cell = row[val_idx]
             if not cell.strip() or cell.strip().upper() == "NA":

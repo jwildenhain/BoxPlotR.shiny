@@ -8,9 +8,26 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("sync_release", ROOT / "deploy/boxplotr_shiny/sync_release.py")
 sync = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sync)
+upgrade_spec = importlib.util.spec_from_file_location("upgrade_shared_gateway", ROOT / "deploy/boxplotr_mcp/upgrade_shared_gateway.py")
+upgrade = importlib.util.module_from_spec(upgrade_spec)
+upgrade_spec.loader.exec_module(upgrade)
 
 
 class DeploymentTests(unittest.TestCase):
+    def test_shared_gateway_upgrade_preserves_other_tools_analytics_and_identity(self):
+        template = (ROOT / "deploy/boxplotr_mcp/app.py").read_text()
+        protected = '\n# Shared tools and custom analytics remain untouched.\nregister_chemgrid_tools(mcp)\nregister_molclass_tools(mcp)\n'
+        shared = template + protected
+        result = upgrade.prepare(shared, template)
+        self.assertEqual(result, shared)
+        changed = template.replace('raise ValueError("Dataset contains a NUL byte")',
+                                   'raise ValueError("Updated input validation")')
+        result = upgrade.prepare(shared, changed)
+        self.assertIn('raise ValueError("Updated input validation")', result)
+        self.assertTrue(result.endswith(protected))
+        with self.assertRaisesRegex(ValueError, "Expected"):
+            upgrade.prepare("", template)
+
     def scenario(self, directory):
         root = Path(directory)
         source, app, analytics = root / "source", root / "app", root / "analytics.js"

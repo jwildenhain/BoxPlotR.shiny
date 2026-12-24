@@ -65,6 +65,12 @@ boxplotr_read_excel <- function(path, sheet = 1) {
   )
 }
 
+boxplotr_check_group_count <- function(n) {
+  if (n > 100L) {
+    boxplotr_input_error("Data is limited to 100 groups, including group/subgroup combinations.")
+  }
+}
+
 boxplotr_long_to_wide <- function(df, group_col, value_col, subgroup_col = NULL) {
   if (!is.data.frame(df) || nrow(df) == 0 || ncol(df) < 2) {
     boxplotr_input_error(
@@ -87,7 +93,7 @@ boxplotr_long_to_wide <- function(df, group_col, value_col, subgroup_col = NULL)
   }
   if (!is.numeric(raw_vals)) {
     val_chr <- trimws(as.character(raw_vals))
-    non_empty <- nzchar(val_chr) & toupper(val_chr) != "NA"
+    non_empty <- !is.na(val_chr) & nzchar(val_chr) & toupper(val_chr) != "NA"
     parsed <- suppressWarnings(as.numeric(val_chr))
     if (any(non_empty & is.na(parsed))) {
       boxplotr_input_error(
@@ -116,18 +122,25 @@ boxplotr_long_to_wide <- function(df, group_col, value_col, subgroup_col = NULL)
     if (!any(valid_group)) {
       boxplotr_input_error("No valid group/subgroup pairs found.")
     }
-    combined <- paste(groups[valid_group], subgroups[valid_group], sep = " | ")
-    unique_keys <- unique(combined)
+    # Numeric pair identifiers cannot collide with arbitrary user labels.
+    g <- groups[valid_group]
+    s <- subgroups[valid_group]
+    combined <- paste(match(g, unique(g)), match(s, unique(s)), sep = ":")
+    pair_keys <- unique(combined)
+    boxplotr_check_group_count(length(pair_keys))
+    first <- match(pair_keys, combined)
+    unique_keys <- make.unique(paste(g[first], s[first], sep = " | "))
     vals_use <- raw_vals[valid_group]
-    split_vals <- split(vals_use, factor(combined, levels = unique_keys))
+    split_vals <- split(vals_use, factor(combined, levels = pair_keys))
     key_meta <- data.frame(
       Column = unique_keys,
-      Group = groups[valid_group][match(unique_keys, combined)],
-      Subgroup = subgroups[valid_group][match(unique_keys, combined)],
+      Group = g[first],
+      Subgroup = s[first],
       stringsAsFactors = FALSE
     )
   } else {
     unique_keys <- unique(groups[valid_group])
+    boxplotr_check_group_count(length(unique_keys))
     vals_use <- raw_vals[valid_group]
     split_vals <- split(vals_use, factor(groups[valid_group], levels = unique_keys))
     key_meta <- NULL
@@ -154,6 +167,7 @@ boxplotr_numeric_data <- function(data) {
   if (!is.data.frame(data) || ncol(data) == 0 || nrow(data) == 0) {
     boxplotr_input_error("No observations found. Add numeric values below the sample names.")
   }
+  boxplotr_check_group_count(ncol(data))
   # Do not silently coerce text, discard columns or change scientific values.
   numeric_columns <- vapply(data, function(x) is.numeric(x) &&
     !inherits(x, c("Date", "POSIXt", "difftime")), logical(1))

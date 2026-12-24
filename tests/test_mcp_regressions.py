@@ -18,6 +18,25 @@ spec.loader.exec_module(worker)
 
 
 class MCPRegressionTests(unittest.TestCase):
+    def test_inserted_template_tokens_remain_literal(self):
+        scripts = []
+
+        def capture(command, **kwargs):
+            scripts.append(Path(command[1]).read_text())
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(worker.subprocess, "run", side_effect=capture):
+                worker.generate_plot({
+                    "data": "A,B\n1,2\n2,3\n3,4",
+                    "styling": {"title": "__REF_LINES__", "subtitle": "__OUTPUT_PATH__"},
+                    "overlays": {"ref_lines": "20:Target"},
+                    "output_path": str(Path(directory) / "test.svg"),
+                })
+        self.assertIn('my_title = "__REF_LINES__"', scripts[0])
+        self.assertIn('my_subtitle = "__OUTPUT_PATH__"', scripts[0])
+        self.assertIn('ref_lines_val = "20:Target"', scripts[0])
+
     def test_tool_discovery(self):
         result = subprocess.run(
             [sys.executable, str(ROOT / "boxplotr_mcp_server.py")],

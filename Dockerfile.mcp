@@ -13,7 +13,7 @@ RUN python3 -m venv .venv \
     && .venv/bin/pip install --no-cache-dir --requirement requirements-mcp.txt
 
 COPY deploy/boxplotr_mcp/app.py ./
-COPY tests/test_mcp_regressions.py tests/test_mcp_gateway.py \
+COPY tests/test_mcp_regressions.py tests/test_mcp_gateway.py tests/test_v22_mcp.py \
     /srv/shiny-server/boxplotr/tests/
 COPY boxplotr_mcp_server.py BoxPlotR_data.R BoxPlotR_functions.R \
     BoxPlotR_stats.R BoxPlotR_plot.R boxplot_stats_Function.R \
